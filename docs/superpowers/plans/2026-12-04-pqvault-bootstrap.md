@@ -38,14 +38,14 @@ Format exports `KdfParams::default()`, `seal(&Vault, &[u8], KdfParams) -> Result
 Crypto exports `SecretKey` wrapping zeroized `[u8;32]`, validated KDF params,
 AES-GCM helpers and random DEK generation; coordinate final API in report.
 
-- [ ] Write tests for CRUD, roundtrip, wrong password, tamper, invalid versions,
+- [x] Write tests for CRUD, roundtrip, wrong password, tamper, invalid versions,
   unknown algorithms, truncation, input bounds, rotation and fresh salt/nonces.
   Example contract: `assert!(open(&seal(&Vault::default(), b"test-only", KdfParams::default()).unwrap(), b"wrong").is_err());`
-- [ ] Run `cargo test -p pqvault-format -p pqvault-core -p pqvault-crypto` to observe missing behavior.
-- [ ] Implement bounded versioned serialization and authenticate all metadata.
+- [x] Run `cargo test -p pqvault-format -p pqvault-core -p pqvault-crypto` to observe missing behavior.
+- [x] Implement bounded versioned serialization and authenticate all metadata.
   Password rotation must preserve entries and invalidate the old password.
-- [ ] Run tests and `cargo clippy -p pqvault-core -p pqvault-crypto -p pqvault-format --all-targets -- -D warnings`.
-- [ ] Report implemented API, validation evidence, known limits and changed files.
+- [x] Run tests and `cargo clippy -p pqvault-core -p pqvault-crypto -p pqvault-format --all-targets -- -D warnings`.
+- [x] Report implemented API, validation evidence, known limits and changed files.
 
 ### Task 2: Final-standard PQC and authenticated key transfer
 
@@ -56,15 +56,15 @@ and opaque private keys. Expose ML-KEM key generation/encapsulation/decapsulatio
 ML-DSA-65 sign/verify, and end-to-end signed DEK sharing. Receiver requires an
 externally trusted sender public key; do not trust an envelope's embedded key.
 
-- [ ] Research exact dependency maturity, license, final FIPS compliance and APIs.
-- [ ] Download independent NIST ACVP keyGen and encapDecap vectors; record source
+- [x] Research exact dependency maturity, license, final FIPS compliance and APIs.
+- [x] Download independent NIST ACVP keyGen and encapDecap vectors; record source
   URL, revision, digest, tcId and provenance without changing expected values.
-- [ ] Write tests for vector keygen, encapsulation, decapsulation, malformed
+- [x] Write tests for vector keygen, encapsulation, decapsulation, malformed
   length/key, implicit rejection, signed transfer, wrong recipient and tampering.
-- [ ] Run `cargo test -p pqvault-pqc` to observe failure; implement real algorithms
+- [x] Run `cargo test -p pqvault-pqc` to observe failure; implement real algorithms
   and HKDF/AES-GCM authenticated transfer with domain separation and strict bounds.
-- [ ] Reserve separate SLH-DSA and hybrid interfaces returning Unsupported.
-- [ ] Run PQC tests/Clippy, report exact supported algorithms and protocol limits.
+- [x] Reserve separate SLH-DSA and hybrid interfaces returning Unsupported.
+- [x] Run PQC tests/Clippy, report exact supported algorithms and protocol limits.
 
 ### Task 3: JNI sessions and Android client
 
@@ -77,17 +77,17 @@ externally trusted sender public key; do not trust an envelope's embedded key.
 `close(handle: Long): Unit`. `snapshot` excludes passwords; `reveal(handle, id): ByteArray`
 releases one selected password; JNI errors become sanitized Java exceptions.
 
-- [ ] Write Rust tests for sessions, invalid handles, CRUD, locked access,
+- [x] Write Rust tests for sessions, invalid handles, CRUD, locked access,
   password redaction and persisted vault reopening; run to observe failure.
-- [ ] Implement fallible bounded JNI boundary and test actual JVM linkage.
-- [ ] Configure pinned AGP/Kotlin/Compose/Gradle wrapper; JVM tools only from
+- [x] Implement fallible bounded JNI boundary and test actual JVM linkage.
+- [x] Configure pinned AGP/Kotlin/Compose/Gradle wrapper; JVM tools only from
   official upstream. Android minSdk 26, compileSdk 35, arm64-v8a.
-- [ ] Implement unlock/create, list/search, detail with controlled reveal,
+- [x] Implement unlock/create, list/search, detail with controlled reveal,
   create/edit, settings, lock and light/dark themes; no real demo secrets.
-- [ ] Run blocking IO/crypto on Dispatchers.IO; use generation invalidation for
+- [x] Run blocking IO/crypto on Dispatchers.IO; use generation invalidation for
   background lock; never save secret state to bundles or logs.
-- [ ] Document Iced feasibility, build prerequisites, Keystore and Autofill limits.
-- [ ] Build native Android library and run `./gradlew :app:assembleDebug`, record
+- [x] Document Iced feasibility, build prerequisites, Keystore and Autofill limits.
+- [x] Build native Android library and run `./gradlew :app:assembleDebug`, record
   the exact result and any host-architecture blocker.
 
 ### Task 4: KDBX exchange and preservation reporting
@@ -98,22 +98,22 @@ releases one selected password; JNI errors become sanitized Java exceptions.
 functions with explicit warnings and confirmation for lossy conversion.
 Use keepass-rs 0.18.5, preserve parsed original data separately where possible.
 
-- [ ] Research concrete 3.x/4.x library support and unsupported features.
-- [ ] Write tests against independent synthetic upstream KDBX fixtures and an
+- [x] Research concrete 3.x/4.x library support and unsupported features.
+- [x] Write tests against independent synthetic upstream KDBX fixtures and an
   exported database, including wrong password and source immutability.
-- [ ] Run tests to observe failure, implement bounded non-destructive import
+- [x] Run tests to observe failure, implement bounded non-destructive import
   and confirmed export; warnings must name fields/groups/history/attachments.
-- [ ] Verify roundtrip values and actual versions; publish a scoped compatibility table.
+- [x] Verify roundtrip values and actual versions; publish a scoped compatibility table.
 
 ### Task 5: Final integration, CodeGraph and evidence
 
 **Files:** `README.md`, `docs/{ARCHITECTURE,THREAT_MODEL,CRYPTO_SPEC,ROADMAP,DEVELOPMENT,IMPLEMENTATION_STATUS}.md`, `.codegraph/`, CI configuration.
 
-- [ ] Review integration and security-sensitive data flow with a reviewer.
-- [ ] Fix actionable findings and run `cargo fmt --all -- --check`,
+- [x] Review integration and security-sensitive data flow with a reviewer.
+- [x] Fix actionable findings and run `cargo fmt --all -- --check`,
   `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
-- [ ] Initialize CodeGraph after source creation and verify indexed symbols.
-- [ ] Save toolchain/environment and test/build results; document remaining
+- [x] Initialize CodeGraph after source creation and verify indexed symbols.
+- [x] Save toolchain/environment and test/build results; document remaining
   architectural interfaces and unavailable environment components accurately.
-- [ ] Report tree, versions, tests, APK result, commands and security limitations
+- [x] Report tree, versions, tests, APK result, commands and security limitations
   in the four completion categories requested by the bootstrap document.

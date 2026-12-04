@@ -1,26 +1,173 @@
-# Implementation ledger
+# Итоговый отчёт PQVault — 2026-12-04
 
-Plan: `docs/superpowers/plans/2026-12-04-pqvault-bootstrap.md`.
+Создана и проверена начальная основа проекта по
+`PQVault_Android_PQC_Bootstrap.md` в `/root/projects/PQV`.
+Это ранний прототип без независимого аудита; настоящие пароли хранить нельзя.
 
-- Environment checked: aarch64 Arch Linux ARM under proot, no systemd, initial Rust/JDK/SDK/NDK absent.
-- Bootstrap document read completely; existing directory contained only that document.
-- Ruling: implement in this fresh project directory and initialize a bootstrap Git branch; no existing checkout needs worktree isolation.
-- Ruling: use the supplied architecture without further approval gates because the user explicitly requests immediate execution without unnecessary questions.
-- Ruling: Compose is primary; Iced support must be researched before any claim.
-- Tasks 1–5: pending. Verification evidence is added as commands actually complete.
+## 1. Реализовано и протестировано
 
-- Rust 1.94.0, rustfmt, Clippy and aarch64-linux-android target installed from official Rust distribution.
-- JDK 17, LLVM/Clang/lld installed from Arch Linux ARM signed packages.
-- Ruling: isolated subagent model returned HTTP 403 (unavailable for this key); use inherited session model for workers/review.
+- Cargo Workspace из шести crates, Rust1.94.0, точные версии зависимостей,
+  Cargo.lock, MIT LICENSE, README, инструкции агента и CodeGraph.
+- Модели записей/категорий, CRUD, проверка UUID/ссылок/размеров/времени,
+  редактирование с сохранением даты создания, zeroization и redacted Debug.
+- Argon2id → KEK → случайный DEK → AES-256-GCM; аутентифицированный
+  версионируемый локальный формат, ограничение параметров/размеров,
+  отклонение подмены, неверного пароля и неизвестных алгоритмов.
+- Смена мастер-пароля в Rust сохраняет DEK, использует свежие соль/nonce,
+  возвращает новый файл и оставляет исходный нетронутым.
+- **Реальные финальные FIPS203 ML-KEM-768 и FIPS204 ML-DSA-65**, подпись
+  отправителя и инкапсуляция DEK, HKDF-SHA-256/AES-256-GCM, внешнее доверие
+  ключу отправителя. Подмена, другой получатель/отправитель/контекст отвергаются.
+- Передача целого хранилища через Rust/JNI с открытием у получателя под новым
+  мастер-паролем. Проверена настоящей JVM; PQC не ограничивается интерфейсами.
+- JNI: непрозрачные сессии, ограничения входа, очищаемые входные byte arrays,
+  скрытые пароли в snapshot, явный reveal, закрытие и ошибки без секретов.
+- Проверенные части KDBX: импорт доверенных3.1/4.0/4.1, source immutability,
+  сохранённая исходная модель, предупреждения и подтверждение потерь,
+  условный4.1 экспорт/повторное открытие поддерживаемых полей.
+- Android native библиотека arm64, сборка APK и компиляция Android-тестов.
+  Подпись APK проверена; все его native-библиотеки имеют16KiB ELF/ZIP alignment.
 
-- Task 1 implemented: commit a635de5, 18 tests, Clippy/fmt passed; review underway.
-- JNI sessions: 3 behavior tests passed; actual JDK JVM smoke passed.
-- Native arm64 Android .so built with system Clang + NDK r27d sysroot, 16KiB LOAD alignment confirmed.
-- Gradle 8.11.1 wrapper SHA256 matched official wrapper checksum; distribution checksum pinned.
+### NIST и автоматические проверки
 
-- Task2: commit41d6b04, real ML-KEM768/MLDSA65,11 tests including135 independent NIST cases; reviewer rechecked original hashes and exact values, no Critical/Important findings.
-- Task3: JNI actual whole-vault transfer added,2 Rust integration tests passed; JVM smoke now also performs authenticated ML-KEM/MLDSA vault transfer using NIST fixture keys.
-- Android review fixed remembered form state surviving background, stale reveal requests and cancelled reveal buffer cleanup; scoped re-review approved.
-- Final Android rebuild: Gradle BUILD SUCCESSFUL in41s,44 tasks (10 executed,34 cached), includes compileDebugAndroidTestKotlin. No instrumentation execution/device install.
-- APK v2 signature verified; native library inAPK matches current release .so; size12163536 bytes, SHA256b19b8f130e9f23ac2324aa4c91835fca684f840ec6594e580e79aded09358212.
-- Bootstrap scripts rechecked official Google archives and signed Arch x86 runtime libraries; QEMU AAPT2 version executes successfully.
+`bash scripts/check.sh` завершился с кодом0:
+
+| Проверка | Результат |
+|---|---|
+| cargo fmt --all -- --check | Успешно |
+| cargo clippy --locked --workspace --all-targets -- -D warnings | Успешно |
+| cargo test --locked --workspace | **42 теста,0 ошибок** |
+| JVM/JNI smoke | Создание, очистка входа, redaction/reveal, сохранение, блокировка, неверный пароль, reopen и PQC-передача — успешно |
+
+42 Rust-теста: core6, crypto4, format8, ffi5, kdbx8, pqc11.
+PQC-тесты включают **135 независимых случаев NIST**: ML-KEM25keyGen,
+25encap,10decap,10private-key checks,10public-key checks; ML-DSA25keyGen,
+15sigGen,15sigVer. Векторы из usnistgov/ACVP-Server закреплены commitSHA,
+URL, tcId/tgId и SHA256. Ревью сверило оригиналы и ожидаемые значения.
+Это проверка соответствия выбранным векторам, не сертификация FIPS.
+AES-256-GCM также проверен независимым известным ответом NIST.
+
+Последняя сборка `bash scripts/build-apk.sh`: **BUILD SUCCESSFUL in42s**,
+44 Gradle tasks:6 выполнено,38 up-to-date. Инструментальные Android-тесты
+скомпилированы, но **не запускались на устройстве**. APK не устанавливался.
+Визуальная проверка экранов, IME/accessibility, lifecycle и Keystore на телефоне
+остаётся отдельным этапом. Rust/native JVM проверки действительно выполнены.
+
+## 2. Реализовано частично
+
+- Android Compose: unlock/create, список/поиск, просмотр, edit/create/delete,
+  категории, темы, настройки и блокировка. Проверена сборка; runtime/device QA
+  ещё требуется. Формы очищаются при background disposal; устаревшие reveal
+  запросы инвалидируются, а создание проверяет наличие файла под IO mutex.
+- KDBX: **только доверенные источники**. Upstream распаковывает/XML-парсит без
+  общего ограничения выхода, поэтому Untrusted отклоняется до парсинга.
+  Проверены конкретные фикстуры; полная совместимость не заявляется.
+- KDBX4.1 writer upstream экспериментальный: экспорт требует подтверждения.
+  История/вложения сохраняются в retained модели, а переход к основной модели
+  требует предупреждения/подтверждения. Независимые внешние клиенты не проверены.
+- Keystore: резервируется вспомогательный AES-ключ; защита DEK этим ключом,
+  биометрическая разблокировка и recovery не реализованы.
+- Crypto Agility: версии/IDs/параметры и traits реализованы, неизвестные IDs
+  отклоняются. Автоматической или полной миграции алгоритмов нет.
+- PQC: реальный API и JNI, но нет экранов обмена, enrolment/revocation ключей,
+  учёта повторов и восстановления криптографической идентичности.
+
+## 3. Только предусмотрено архитектурой
+
+- HybridKeyExchange и отдельный SLH-DSA интерфейс: возвращают Unsupported.
+- Будущая интеграция Autofill и опциональной Keystore/биометрической защиты.
+- Явная миграция с резервной копией, Android SAF import/export/backup UI.
+- Linux UI, синхронизация и сценарии совместного доступа/recovery.
+
+## 4. Не реализовано и почему
+
+- Гибридный KEM: X-Wing draft11 безRFC; проверенная библиотека соответствует
+  старому draft06 и не аудирована. Экспериментальный combiner не включён.
+- SLH-DSA: отдельный следующий этап с NIST-векторами и ревью; отправителя
+  сейчас реально аутентифицирует ML-DSA-65.
+- Безопасный импорт произвольных hostile KDBX: нужны bounded decompression/XML
+  бюджеты или изоляция; текущая библиотека их не предоставляет.
+- Production/audit/FIPS certification, защита от rollback, полная гарантированная
+  очистка памяти, release signing и побитовая воспроизводимость APK.
+- Android device/instrumentation QA: приложение не устанавливалось автоматически.
+- Обязательное облако/аналитика отсутствуют согласно заданию.
+
+## Библиотеки и окружение
+
+| Библиотека | Версия | Назначение / лицензия |
+|---|---|---|
+| argon2 |0.5.3| Argon2id, MIT OR Apache-2.0 |
+| aes-gcm / aes |0.10.3 /0.8.4| AES-256-GCM и zeroized schedule, MIT OR Apache-2.0 |
+| ml-kem |0.3.4| Финальный FIPS203, MIT OR Apache-2.0; нет независимого аудита |
+| ml-dsa |0.1.2| Финальный FIPS204, MIT OR Apache-2.0; нет независимого аудита |
+| hkdf / sha2 |0.12.4 /0.10.9| RFC5869/SHA256, MIT OR Apache-2.0 |
+| zeroize |1.8.2| Best-effort очистка, MIT OR Apache-2.0 |
+| keepass |0.18.5| KDBX, MIT;4.1 writing experimental |
+| jni |0.21.1| JNI, MIT OR Apache-2.0 |
+| serde / serde_json |1.0.228 /1.0.145| Сериализация, MIT OR Apache-2.0 |
+| thiserror / rand / uuid |2.0.17 /0.8.5 /1.18.1| Ошибки/OS entropy/IDs, MIT OR Apache-2.0 |
+
+Host: aarch64 Arch Linux ARM under proot/Oma Launcher. Из подписанных Arch
+пакетов установлены rustup,JDK17,Clang/lld,QEMU,android-tools. Rust1.94.0 и
+Android target скачаны из официальной Rust distribution. SDK35/NDKr27d
+сверены с официальными Google archive checksums. X86 loader сверяет Arch
+signatures и не заменяет ARM system libraries. Systemd/Android Studio не нужны.
+Gradle8.11.1,AGP8.9.2,Kotlin2.1.20,Compose BOM2025.04.01.
+Iced0.14.0 подтверждён как latest stable; upstream не заявляет Android как
+готовую supported platform, поэтому выбран Compose.
+
+## Дерево проекта
+
+```text
+PQV/
+├── Cargo.toml / Cargo.lock / rust-toolchain.toml / LICENSE / README.md
+├── AGENTS.md / .gitignore / .cargo/config.toml / .codegraph/
+├── crates/
+│   ├── pqvault-core/{src,tests}
+│   ├── pqvault-crypto/{src,tests}
+│   ├── pqvault-pqc/{src,tests/vectors}
+│   ├── pqvault-format/{src,tests}
+│   ├── pqvault-kdbx/{src,tests}
+│   └── pqvault-ffi/{src,tests}
+├── android/
+│   ├── app/src/{main,androidTest}
+│   ├── app/gradle.lockfile
+│   ├── gradle/{wrapper,verification-metadata.xml}
+│   └── gradlew / build.gradle.kts / settings.gradle.kts / gradle.properties
+├── scripts/{check.sh,jni-smoke.sh,build-apk.sh,build-android-native.sh,...}
+├── tests/{jni,fixtures/kdbx}
+└── docs/{ARCHITECTURE,THREAT_MODEL,CRYPTO_SPEC,ROADMAP,DEVELOPMENT,
+          ANDROID_FEASIBILITY,PQC_DEPENDENCIES,KDBX_COMPATIBILITY,
+          IMPLEMENTATION_STATUS}.md
+```
+
+CodeGraph создан, sync/status успешны:37files,628nodes,1935edges.
+Generated database/logs локальны и не коммитятся. Исходный prompt сохранён.
+Локальная ветка `bootstrap/pqvault`; remote/push/PR не создавались.
+
+## Команды и оставшаяся работа
+
+```bash
+bash scripts/check.sh
+bash scripts/build-apk.sh
+codegraph explore "SessionStore seal receive_dek"
+```
+
+Установка инструментов и device-test команды: DEVELOPMENT.md.
+Оставшиеся этапы: независимый аудит, device QA, безопасный KDBX parser,
+внешняя совместимость, SAF backup/migration UI, trust/recovery/replay для PQC,
+биометрия/Autofill, финальный проверенный hybrid и SLH-DSA, Linux UI.
+
+Секреты не логируются; исходные KDBX не изменяются. Zeroize не гарантирует
+физического удаления всех Serde/JNI/Java/Compose/IME/stack/register копий.
+HMAC/HKDF и upstream KDBX scratch не имеют полной гарантии erasure.
+Аутентичный старый файл может быть воспроизведён; OS/root/IME compromise вне
+модели защиты. Подробности в THREAT_MODEL.md и CRYPTO_SPEC.md.
+
+## Полученный APK
+
+- Project output: `/root/projects/PQV/android/app/build/outputs/apk/debug/app-debug.apk`
+- Phone Download: `/sdcard/Download/PQVault-0.1.0-debug-027ab389.apk`
+- Size: 12163615 bytes
+- SHA256: `027ab38919e6883e712fdb891b39e230bb16987cf99814d18c65a23416dee92e`
+- APK signature scheme v2 verified; both native libraries16KiB aligned.

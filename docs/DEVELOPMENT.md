@@ -89,5 +89,6 @@ identity enrollment/sharing screens are not implemented. KDBX is a Rust API.
 
 After source changes run `codegraph sync`, then `codegraph status`.
 Use `codegraph explore "SessionStore seal receive_dek"` before locating/editing
-code. `.codegraph` retains project configuration; generated databases/logs are
-local. See project AGENTS.md.
+code. `.codegraph/.gitignore` is versioned; its generated database/logs remain
+local. On a fresh clone the user can build the index with `codegraph init --yes .`.
+See project AGENTS.md.

@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        vault.refreshLockedState()
         content.setContent {
             val state by vault.ui.collectAsStateWithLifecycle()
             val dark = state.darkTheme ?: isSystemInDarkTheme()

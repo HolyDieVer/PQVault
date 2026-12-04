@@ -3,7 +3,8 @@
 Host is aarch64 Arch Linux ARM under proot in Oma Launcher. No Android Studio,
 systemd, Docker or kernel/binfmt setup is assumed.
 
-Iced 0.14.0 upstream README explicitly describes experimental software and
+Iced 0.14.0 was confirmed as the latest stable version in both the GitHub
+release API and crates.io on 2026-12-04. Its upstream README describes experimental software and
 lists Windows, macOS, Linux and Web as supported platforms. The presence of
 Android support in lower-level winit/wgpu does not establish a working Iced
 Android IME, lifecycle or accessibility implementation. No Android build or

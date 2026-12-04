@@ -51,8 +51,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val state = MutableStateFlow(lockedState())
     val ui = state.asStateFlow()
 
+    private fun vaultExists() = vaultFile.exists() || File(vaultFile.path + ".bak").exists()
+
     private fun lockedState() = VaultUiState(
-        hasVault = vaultFile.exists() || File(vaultFile.path + ".bak").exists(),
+        hasVault = vaultExists(),
         darkTheme = when (preferences.getString("theme", "system")) {
             "dark" -> true; "light" -> false; else -> null
         }
@@ -68,7 +70,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 val next = withContext(Dispatchers.IO) {
                     operation.withLock {
                         if (generation.get() != epoch) return@withLock null
-                        opened = if (state.value.hasVault) {
+                        val existing = vaultExists()
+                        opened = if (existing) {
                             file.openRead().use { input ->
                                 // Bound before reading; native format has an independent cap.
                                 require(input.channel.size() <= 32L * 1024 * 1024)
@@ -78,7 +81,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                             NativeBridge.create(password)
                         }
                         if (generation.get() != epoch) { NativeBridge.close(opened); opened = 0; return@withLock null }
-                        if (!state.value.hasVault) persist(opened)
+                        if (!existing) persist(opened)
                         // Auxiliary key is reserved for later opt-in device-bound protection.
                         // Failure does not block portable master-password recovery.
                         runCatching { DeviceKey.provision() }
@@ -225,6 +228,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (current > 0) cleanupScope.launch {
             operation.withLock { runCatching { NativeBridge.close(current) } }
         }
+    }
+
+    fun refreshLockedState() {
+        if (handle.get() <= 0 && !state.value.busy) state.value = lockedState()
     }
 
     override fun onCleared() {
