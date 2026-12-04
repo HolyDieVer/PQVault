@@ -10,4 +10,6 @@ public final class NativeBridge {
     public static native byte[] reveal(long handle, String entryId);
     public static native byte[] save(long handle);
     public static native void close(long handle);
+    public static native byte[] share(long handle, byte[] recipientPublic, byte[] senderSeed, byte[] context);
+    public static native long receiveShare(byte[] data, byte[] recipientSeed, byte[] trustedSenderPublic, byte[] context, byte[] newPassword);
 }

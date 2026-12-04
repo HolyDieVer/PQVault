@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 task_root="$(cd "$(dirname "$0")/.." && pwd)"
-ndk_root="${ANDROID_NDK_HOME:-$task_root/.tools/unpacked/android-ndk-r27d-linux/android-ndk-r27d}"
+ndk_root="${ANDROID_NDK_HOME:-$task_root/.tools/ndk/android-ndk-r27d}"
+if [[ ! -d "$ndk_root" ]]; then
+    ndk_root="$task_root/.tools/unpacked/android-ndk-r27d-linux/android-ndk-r27d"
+fi
 prebuilt="$ndk_root/toolchains/llvm/prebuilt/linux-x86_64"
 resource="$prebuilt/lib/clang/18"
 if [[ ! -d "$prebuilt/sysroot" || ! -d "$resource" ]]; then

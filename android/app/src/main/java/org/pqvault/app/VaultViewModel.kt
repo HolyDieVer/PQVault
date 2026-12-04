@@ -43,6 +43,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val file = AtomicFile(vaultFile)
     private val preferences = application.getSharedPreferences("appearance", 0)
     private val generation = AtomicLong(0)
+    private val revealGeneration = AtomicLong(0)
     private val handle = AtomicLong(0)
     private val operation = Mutex()
     private val cleanupJob = SupervisorJob()
@@ -180,14 +181,22 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reveal(id: String) {
+        hideSecret()
         val current = handle.get()
         val epoch = generation.get()
+        val request = revealGeneration.get()
         viewModelScope.launch {
             var secret: ByteArray? = null
             try {
-                secret = withContext(Dispatchers.IO) { operation.withLock { NativeBridge.reveal(current, id) } }
-                if (generation.get() == epoch && state.value.screen == Screen.Detail && state.value.selected == id) {
-                    hideSecret()
+                withContext(Dispatchers.IO) {
+                    operation.withLock {
+                        if (generation.get() == epoch && revealGeneration.get() == request) {
+                            // Own the buffer before crossing a cancellable context boundary.
+                            secret = NativeBridge.reveal(current, id)
+                        }
+                    }
+                }
+                if (secret != null && generation.get() == epoch && revealGeneration.get() == request && state.value.screen == Screen.Detail && state.value.selected == id) {
                     state.value = state.value.copy(revealed = secret)
                     secret = null
                 }
@@ -197,6 +206,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun hideSecret() {
+        revealGeneration.incrementAndGet()
         state.value.revealed?.fill(0)
         state.value = state.value.copy(revealed = null)
     }
@@ -208,6 +218,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun lock() {
         generation.incrementAndGet()
+        revealGeneration.incrementAndGet()
         state.value.revealed?.fill(0)
         val current = handle.getAndSet(0)
         state.value = lockedState()
@@ -218,6 +229,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         generation.incrementAndGet()
+        revealGeneration.incrementAndGet()
         state.value.revealed?.fill(0)
         val current = handle.getAndSet(0)
         if (current > 0) cleanupScope.launch {

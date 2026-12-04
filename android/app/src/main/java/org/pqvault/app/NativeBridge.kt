@@ -11,4 +11,7 @@ object NativeBridge {
     external fun addCategory(handle: Long, name: String): String
     external fun save(handle: Long): ByteArray
     external fun close(handle: Long)
+    // Library API only. Identity enrollment and sharing screens are not implemented.
+    external fun share(handle: Long, recipientPublic: ByteArray, senderSeed: ByteArray, context: ByteArray): ByteArray
+    external fun receiveShare(data: ByteArray, recipientSeed: ByteArray, trustedSenderPublic: ByteArray, context: ByteArray, newPassword: ByteArray): Long
 }

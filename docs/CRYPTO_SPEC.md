@@ -97,6 +97,29 @@ available automatically. Transfer contexts must be unique to their application
 purpose and bound to the expected recipient/vault; no forward-secrecy claim for
 static receiver keys. Keep key material out of logs.
 
+## Whole-vault transfer framing
+
+JNI `share`/`receiveShare` and SessionStore encrypt an actual vault with a fresh
+random transport DEK, then authenticate and wrap that DEK using the PQC envelope.
+The receiving session is saved under the recipient's new master password; the
+sender's master password is never transmitted. Identity enrollment is a caller
+responsibility; the Compose UI does not currently expose these library APIs.
+
+Outer framing: bytes0–7=`PQSHARE\0`; u16 version1 at8, cipher1 at10,
+nonce12 at12, u32 wrapped-envelope length4565 at24, u64 payload ciphertext
+length at28; header size36. A complete PQC DEK envelope follows, then the
+AES-256-GCM ciphertext body. All integers are little-endian. Payload AAD is
+the36-byte header. Plaintext is bounded at16MiB and models are validated.
+
+The expected PQC context is derived as
+`SHA256(ASCII("pqvault/vault-transfer/v1\0") || caller_context32 || header36 || SHA256(payload_ciphertext))`.
+All inputs have fixed size after the domain label. This binds the sender's
+signature to the outer metadata/body and the caller's expected purpose. Recipient
+verification never obtains identity trust from the envelope. Unknown versions,
+inconsistent lengths, trailing data, altered context/body or wrong sender/recipient
+fail before a session is created. This is a documented application protocol using
+standard primitives, requiring specialist review; it is not claimed to be HPKE.
+
 ## Hybrid and alternative signatures
 
 SLH-DSA (FIPS205) has a separate reserved interface and is not implemented.

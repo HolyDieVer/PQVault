@@ -17,3 +17,10 @@ Plan: `docs/superpowers/plans/2026-12-04-pqvault-bootstrap.md`.
 - JNI sessions: 3 behavior tests passed; actual JDK JVM smoke passed.
 - Native arm64 Android .so built with system Clang + NDK r27d sysroot, 16KiB LOAD alignment confirmed.
 - Gradle 8.11.1 wrapper SHA256 matched official wrapper checksum; distribution checksum pinned.
+
+- Task2: commit41d6b04, real ML-KEM768/MLDSA65,11 tests including135 independent NIST cases; reviewer rechecked original hashes and exact values, no Critical/Important findings.
+- Task3: JNI actual whole-vault transfer added,2 Rust integration tests passed; JVM smoke now also performs authenticated ML-KEM/MLDSA vault transfer using NIST fixture keys.
+- Android review fixed remembered form state surviving background, stale reveal requests and cancelled reveal buffer cleanup; scoped re-review approved.
+- Final Android rebuild: Gradle BUILD SUCCESSFUL in41s,44 tasks (10 executed,34 cached), includes compileDebugAndroidTestKotlin. No instrumentation execution/device install.
+- APK v2 signature verified; native library inAPK matches current release .so; size12163536 bytes, SHA256b19b8f130e9f23ac2324aa4c91835fca684f840ec6594e580e79aded09358212.
+- Bootstrap scripts rechecked official Google archives and signed Arch x86 runtime libraries; QEMU AAPT2 version executes successfully.

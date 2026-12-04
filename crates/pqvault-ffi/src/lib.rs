@@ -1,5 +1,7 @@
 //! Bounded native sessions and the Android JNI boundary. Never log secrets.
 
+mod sharing;
+
 use std::{
     collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -13,6 +15,7 @@ use jni::{
 };
 use pqvault_core::{Category, Entry, Vault};
 use pqvault_format::{KdfParams, open, seal};
+use pqvault_pqc::{KemPrivateKey, KemPublicKey, MlDsaSigningKey, MlDsaVerifyingKey};
 use rand::{RngCore, rngs::OsRng};
 use serde::Serialize;
 use thiserror::Error;
@@ -60,6 +63,31 @@ struct Summary<'a> {
 }
 
 impl SessionStore {
+    pub fn share(
+        &self,
+        handle: i64,
+        recipient: &KemPublicKey,
+        sender: &MlDsaSigningKey,
+        context: &[u8; 32],
+    ) -> Result<Vec<u8>, Error> {
+        sharing::export(&self.session(handle)?.vault, recipient, sender, context)
+    }
+
+    pub fn receive_share(
+        &mut self,
+        bytes: &[u8],
+        recipient: &KemPrivateKey,
+        sender: &MlDsaVerifyingKey,
+        context: &[u8; 32],
+        password: &[u8],
+    ) -> Result<i64, Error> {
+        validate_password(password)?;
+        if self.sessions.len() >= MAX_SESSIONS {
+            return Err(Error::Limit);
+        }
+        let vault = sharing::import(bytes, recipient, sender, context)?;
+        self.insert(vault, password)
+    }
     fn insert(&mut self, vault: Vault, password: &[u8]) -> Result<i64, Error> {
         validate_password(password)?;
         if self.sessions.len() >= MAX_SESSIONS {
@@ -271,10 +299,11 @@ fn read_string(
         .get_string(value)
         .map_err(|_| Error::InvalidInput)?
         .into();
+    let string = Zeroizing::new(string);
     if string.len() > cap {
         return Err(Error::Limit);
     }
-    Ok(Zeroizing::new(string))
+    Ok(string)
 }
 
 #[unsafe(no_mangle)]
@@ -396,5 +425,55 @@ pub extern "system" fn Java_org_pqvault_app_NativeBridge_addCategory(
         let name = read_string(env, &name, 256)?;
         let id = with_store(|s| s.add_category(handle, &name))?;
         Ok(env.new_string(id).map_err(|_| Error::Internal)?.into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_share(
+    mut env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    handle: jlong,
+    recipient_public: JByteArray<'_>,
+    sender_seed: JByteArray<'_>,
+    context: JByteArray<'_>,
+) -> jbyteArray {
+    boundary(&mut env, |env| {
+        let sender_seed = read_password(env, &sender_seed)?;
+        let sender = MlDsaSigningKey::from_seed(&sender_seed).map_err(|_| Error::InvalidInput)?;
+        let recipient = KemPublicKey::from_bytes(&read_bytes(env, &recipient_public, 1184)?)
+            .map_err(|_| Error::InvalidInput)?;
+        let context: [u8; 32] = read_bytes(env, &context, 32)?
+            .try_into()
+            .map_err(|_| Error::InvalidInput)?;
+        let bytes = with_store(|s| s.share(handle, &recipient, &sender, &context))?;
+        Ok(env
+            .byte_array_from_slice(&bytes)
+            .map_err(|_| Error::Internal)?
+            .into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_receiveShare(
+    mut env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    data: JByteArray<'_>,
+    recipient_seed: JByteArray<'_>,
+    trusted_sender_public: JByteArray<'_>,
+    context: JByteArray<'_>,
+    password: JByteArray<'_>,
+) -> jlong {
+    boundary(&mut env, |env| {
+        let password = read_password(env, &password)?;
+        let recipient_seed = read_password(env, &recipient_seed)?;
+        let recipient =
+            KemPrivateKey::from_seed(&recipient_seed).map_err(|_| Error::InvalidInput)?;
+        let sender = MlDsaVerifyingKey::from_bytes(&read_bytes(env, &trusted_sender_public, 1952)?)
+            .map_err(|_| Error::InvalidInput)?;
+        let context: [u8; 32] = read_bytes(env, &context, 32)?
+            .try_into()
+            .map_err(|_| Error::InvalidInput)?;
+        let bytes = read_bytes(env, &data, MAX_FILE)?;
+        with_store(|s| s.receive_share(&bytes, &recipient, &sender, &context, &password))
     })
 }

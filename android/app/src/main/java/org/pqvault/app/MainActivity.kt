@@ -4,7 +4,6 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -22,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import java.text.DateFormat
@@ -29,11 +29,18 @@ import java.util.Date
 
 class MainActivity : ComponentActivity() {
     private val vault: VaultViewModel by viewModels()
+    private lateinit var content: ComposeView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        setContent {
+        content = ComposeView(this)
+        setContentView(content)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        content.setContent {
             val state by vault.ui.collectAsStateWithLifecycle()
             val dark = state.darkTheme ?: isSystemInDarkTheme()
             val colors = if (dark) darkColorScheme(
@@ -54,7 +61,7 @@ class MainActivity : ComponentActivity() {
     }
 
     // Lock when leaving the foreground, including app switching and rotation.
-    override fun onStop() { vault.lock(); super.onStop() }
+    override fun onStop() { content.disposeComposition(); vault.lock(); super.onStop() }
 }
 
 @Composable
@@ -95,6 +102,7 @@ private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel) {
     // Deliberately remember, never rememberSaveable: no secrets in saved-state bundles.
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
+    DisposableEffect(Unit) { onDispose { password = ""; confirmation = "" } }
     val canSubmit = password.isNotEmpty() && (state.hasVault || password == confirmation) && !state.busy
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(32.dp),
@@ -203,6 +211,7 @@ private fun EditScreen(entry: EntryView?, state: VaultUiState, vault: VaultViewM
     var url by remember(entry?.id) { mutableStateOf(entry?.url ?: "") }
     var notes by remember(entry?.id) { mutableStateOf(entry?.notes ?: "") }
     var category by remember(entry?.id) { mutableStateOf(state.categories[entry?.category] ?: "") }
+    DisposableEffect(entry?.id) { onDispose { password = ""; notes = ""; username = ""; title = ""; url = ""; category = "" } }
     Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(if (entry == null) "Новая запись" else "Изменить запись", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(bottom = 12.dp))
         OutlinedTextField(title, { title = it }, label = { Text("Название") }, modifier = Modifier.fillMaxWidth(), enabled = !state.busy)

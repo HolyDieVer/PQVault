@@ -1,0 +1,93 @@
+# Development and building
+
+Run from the project root. Tested host: aarch64 Arch Linux ARM in Oma Launcher
+under proot; no systemd, Android Studio, Docker or binfmt registration required.
+
+## Rust and JVM
+
+```bash
+pacman -S --needed rustup jdk17-openjdk clang lld
+rustup toolchain install 1.94.0 --profile minimal --component rustfmt,clippy --target aarch64-linux-android
+bash scripts/check.sh
+```
+
+`rust-toolchain.toml` pins Rust1.94.0; manifests pin direct dependencies and
+Cargo.lock pins transitive versions/checksums. `.cargo/config.toml` limits build
+concurrency to two jobs and disables HTTP/2 multiplexing after initial TLS resets.
+`check.sh` performs fmt, warnings-denied Clippy, workspace tests and an actual
+JVM/JNI smoke test, including PQC sharing with public synthetic NIST fixtures.
+
+## ARM host Android build
+
+Google's Linux SDK/NDK binaries are x86_64. Use the real NDK Android sysroot with
+native ARM Clang/lld for Rust, and QEMU for the official AAPT2 executable.
+
+```bash
+pacman -S --needed qemu-user android-tools
+python3 scripts/bootstrap-android-tools.py
+python3 scripts/bootstrap-x86-loader.py
+bash scripts/build-apk.sh
+```
+
+Google inputs are pinned SDK35/build-tools35.0.0/NDKr27d and checked against
+official repository archive hashes before extraction. ARM platform-tools points
+to the actual signed Arch android-tools package. SDK license acceptance is not
+fabricated by these scripts. Read and comply with the build-input licenses;
+NOTICE/license files remain in the archives.
+
+QEMU uses exact official Arch x86_64 glibc/libgcc packages. Detached signatures
+are verified by the installed Arch keyring before extraction under ignored
+`.tools/x86_64`; they never replace ARM system libraries. The loader runs
+explicitly because proot otherwise selects the wrong interpreter. `-U LD_PRELOAD`
+removes the launcher's ARM preload from the guest environment. AGP requires its
+AAPT2 override path to end in `aapt2`; `scripts/aapt2` is the corresponding link.
+No systemd, kernel/binfmt setup or background service is required.
+
+Native output: `target/aarch64-linux-android/release/libpqvault_ffi.so`, copied
+into `android/app/src/main/jniLibs/arm64-v8a/` before packaging. LOAD segments
+use16KiB alignment. APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+`build-apk.sh` builds the APK and instrumentation-test source. It does not install
+the APK or execute device tests. Debug signing is for local development.
+
+## Ordinary Linux x86_64 host
+
+Install JDK17 and official SDK platform35/build-tools35/NDKr27d through your
+normal SDK workflow. Set `ANDROID_HOME`/`ANDROID_NDK_HOME`, or
+`android/local.properties` with the SDK path; run `bash scripts/build-apk.sh`.
+The native script selects the official NDK compiler on x86_64 Linux.
+Other hosts/ABIs require explicit linker selection and have not been tested.
+
+Gradle8.11.1 wrapper/distribution SHA256 are fixed; the wrapper jar was checked
+against Gradle's official checksum. `android/gradle/verification-metadata.xml`
+records artifact checksums; Android lockfiles pin resolved versions. Intentional
+dependency changes require review, then regeneration with
+`./gradlew :app:assembleDebug --write-locks --write-verification-metadata sha256`.
+Initial checksum collection from trusted HTTPS repositories is a reproducibility
+measure, not independent supply-chain attestation.
+
+## Device checks
+
+The APK has not been installed automatically. On an explicitly connected test
+device with a disposable synthetic vault:
+
+```bash
+cd android
+./gradlew :app:connectedDebugAndroidTest
+```
+
+On ARM add `-Pandroid.aapt2FromMavenOverride=/absolute/project/path/scripts/aapt2`.
+Check background/rotation during typing/unlocking/saving/revealing, repeated
+show/hide, wrong passwords, deletion, light/dark, landscape, large text and
+accessibility. Memory erasure, Keystore backing and screenshot/IME behavior need
+device validation. The Keystore auxiliary key is provisioned but does not enable
+biometric or device-bound unlock. The portable vault still needs its password.
+Deleting app data loses the private file. External backup/import UI and PQC
+identity enrollment/sharing screens are not implemented. KDBX is a Rust API.
+
+## CodeGraph
+
+After source changes run `codegraph sync`, then `codegraph status`.
+Use `codegraph explore "SessionStore seal receive_dek"` before locating/editing
+code. `.codegraph` retains project configuration; generated databases/logs are
+local. See project AGENTS.md.

@@ -12,7 +12,7 @@ sender public-key bindings and integrity of the encrypted file.
 | Edited header/ciphertext | Authenticated header/body; fail closed on IDs/versions/lengths | File deletion and denial of service remain possible |
 | Malicious parameters/files | Size, KDF cost, version, ID and model bounds before expensive work | Upstream KDBX decompression has separate limits; see compatibility report |
 | Harvest-now/decrypt-later sharing | Final ML-KEM-768 with authenticated transfer | Application protocol and sender key trust need independent review |
-| Forged sender | ML-DSA-65 and externally pinned sender key when implemented | Trusted key provisioning and revocation are not a product workflow yet |
+| Forged sender | ML-DSA-65 and externally pinned sender key | Trusted key provisioning and revocation are not a product workflow yet |
 | Rollback to an older valid file | No automatic algorithm downgrade | No monotonic rollback protection; attacker can replay an authentic old file |
 | Lost/forgotten master password | Portable password-protected file | No recovery service, escrow or hidden backdoor |
 | Background or screenshots | Automatic lock, FLAG_SECURE, ten-second reveal | Accessibility services, malicious IME, OS/root compromise remain outside protection |
