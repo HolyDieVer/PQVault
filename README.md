@@ -110,6 +110,11 @@ See the [0.6.0 verification report](docs/APK_0.6.0_VERIFICATION.md).
 
 ## Repository
 
+Code quality CI: GitHub Actions runs Rust/JNI checks, Android JVM tests and lint,
+then analyzes Rust/Kotlin/Android XML with SonarQube Cloud and waits for its
+Quality Gate. One-time setup: [SonarQube Cloud](docs/SONARQUBE.md).
+Coverage reports are not configured; a passing gate is not a security audit.
+
 | Directory | Purpose |
 |---|---|
 | `crates/pqvault-core` | Entries, categories, CRUD and password generation |

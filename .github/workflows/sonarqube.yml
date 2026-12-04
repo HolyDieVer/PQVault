@@ -1,0 +1,80 @@
+name: Code quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Checks and SonarQube
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Fork and Dependabot PRs run checks without access to the Sonar token.
+      - name: Check SonarQube configuration
+        id: sonar
+        if: github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+        run: |
+          for name in SONAR_TOKEN SONAR_PROJECT_KEY SONAR_ORGANIZATION; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Set $name in GitHub Actions settings; see docs/SONARQUBE.md."
+              exit 1
+            fi
+          done
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+
+      - name: Rust and JVM/JNI checks
+        run: bash scripts/check.sh
+
+      - name: Prepare Android SDK 35
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+
+      - name: Android JVM tests, lint and Kotlin analysis dependencies
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:writeSonarLibraries --console=plain
+
+      - name: Prepare analysis reports
+        if: steps.sonar.outcome == 'success'
+        run: |
+          mkdir -p target/sonar
+          cargo clippy --locked --workspace --all-targets --message-format=json > target/sonar/clippy.json
+          cat sonar-project.properties android/app/build/sonar/libraries.properties > target/sonar/sonar-project.properties
+
+      - name: SonarQube Cloud analysis and Quality Gate
+        if: steps.sonar.outcome == 'success'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >-
+            -Dproject.settings=target/sonar/sonar-project.properties
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}

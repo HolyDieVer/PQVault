@@ -5,6 +5,7 @@
 /.codegraph/logs/
 /.tools/
 /.artifacts/
+/.scannerwork/
 /android/.gradle/
 /android/.kotlin/
 /android/local.properties
