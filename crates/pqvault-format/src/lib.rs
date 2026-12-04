@@ -1,1 +1,231 @@
-//! PQVault format component.
+//! PQVault binary format v1. All header fields and wrapped keys are authenticated.
+
+use pqvault_core::Vault;
+use pqvault_crypto::{
+    CryptoError, SecretKey, decrypt, derive_key, encrypt, random_bytes, validate_password,
+};
+use std::io::{self, Write};
+use thiserror::Error;
+use zeroize::Zeroizing;
+
+pub use pqvault_crypto::KdfParams;
+
+pub const MAGIC: &[u8; 8] = b"PQVAULT\0";
+pub const FORMAT_VERSION: u16 = 1;
+pub const BASE_HEADER_BYTES: usize = 80;
+pub const HEADER_BYTES: usize = 128;
+pub const MAX_VAULT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_FILE_BYTES: usize = HEADER_BYTES + MAX_VAULT_BYTES + 16;
+
+#[derive(Debug, Error)]
+pub enum FormatError {
+    #[error("unsupported vault format or algorithm")]
+    Unsupported,
+    #[error("malformed vault file")]
+    Malformed,
+    #[error("vault exceeds supported size")]
+    LimitExceeded,
+    #[error("invalid vault model")]
+    InvalidModel,
+    #[error(transparent)]
+    Crypto(#[from] CryptoError),
+}
+
+#[derive(Clone, Debug)]
+pub struct Header {
+    pub params: KdfParams,
+    pub salt: [u8; 16],
+    pub wrapping_nonce: [u8; 12],
+    pub payload_nonce: [u8; 12],
+    pub payload_bytes: usize,
+}
+
+pub fn inspect_header(file: &[u8]) -> Result<Header, FormatError> {
+    if file.len() > MAX_FILE_BYTES {
+        return Err(FormatError::LimitExceeded);
+    }
+    if file.len() < HEADER_BYTES + 16 || &file[..8] != MAGIC {
+        return Err(FormatError::Malformed);
+    }
+    // v1: format, scheme, AES-256-GCM, Argon2id, no KEM, no signature.
+    for (offset, expected) in [
+        (8, FORMAT_VERSION),
+        (10, 1),
+        (12, 1),
+        (14, 1),
+        (16, 0),
+        (18, 0),
+    ] {
+        let actual = u16::from_le_bytes(
+            file[offset..offset + 2]
+                .try_into()
+                .map_err(|_| FormatError::Malformed)?,
+        );
+        if actual != expected {
+            return Err(FormatError::Unsupported);
+        }
+    }
+    let params = KdfParams {
+        memory_kib: read_u32(file, 20)?,
+        iterations: read_u32(file, 24)?,
+        parallelism: read_u32(file, 28)?,
+    };
+    params.validate()?;
+    let payload_bytes = usize::try_from(u64::from_le_bytes(
+        file[72..80]
+            .try_into()
+            .map_err(|_| FormatError::Malformed)?,
+    ))
+    .map_err(|_| FormatError::LimitExceeded)?;
+    if !(16..=MAX_VAULT_BYTES + 16).contains(&payload_bytes) {
+        return Err(FormatError::LimitExceeded);
+    }
+    if HEADER_BYTES.checked_add(payload_bytes) != Some(file.len()) {
+        return Err(FormatError::Malformed);
+    }
+    let wrapping_nonce = file[48..60]
+        .try_into()
+        .map_err(|_| FormatError::Malformed)?;
+    let payload_nonce = file[60..72]
+        .try_into()
+        .map_err(|_| FormatError::Malformed)?;
+    if wrapping_nonce == payload_nonce {
+        return Err(FormatError::Malformed);
+    }
+    Ok(Header {
+        params,
+        salt: file[32..48]
+            .try_into()
+            .map_err(|_| FormatError::Malformed)?,
+        wrapping_nonce,
+        payload_nonce,
+        payload_bytes,
+    })
+}
+
+fn read_u32(file: &[u8], offset: usize) -> Result<u32, FormatError> {
+    Ok(u32::from_le_bytes(
+        file[offset..offset + 4]
+            .try_into()
+            .map_err(|_| FormatError::Malformed)?,
+    ))
+}
+
+pub fn seal(vault: &Vault, password: &[u8], params: KdfParams) -> Result<Vec<u8>, FormatError> {
+    validate_password(password)?;
+    params.validate()?;
+    let dek = SecretKey::random()?;
+    seal_with_dek(vault, password, params, &dek)
+}
+
+fn seal_with_dek(
+    vault: &Vault,
+    password: &[u8],
+    params: KdfParams,
+    dek: &SecretKey,
+) -> Result<Vec<u8>, FormatError> {
+    vault.validate().map_err(|_| FormatError::InvalidModel)?;
+    // Keep serialization bounded while writing, not only after allocating it.
+    let mut plaintext = BoundedSecretWriter::new()?;
+    serde_json::to_writer(&mut plaintext, vault).map_err(|_| FormatError::LimitExceeded)?;
+    let salt = random_bytes::<16>()?;
+    let wrapping_nonce = random_bytes::<12>()?;
+    let mut payload_nonce = random_bytes::<12>()?;
+    while payload_nonce == wrapping_nonce {
+        payload_nonce = random_bytes::<12>()?;
+    }
+    let kek = derive_key(password, &salt, params)?;
+    let mut header = Vec::with_capacity(HEADER_BYTES);
+    header.extend_from_slice(MAGIC);
+    for id in [FORMAT_VERSION, 1, 1, 1, 0, 0] {
+        header.extend_from_slice(&id.to_le_bytes());
+    }
+    for cost in [params.memory_kib, params.iterations, params.parallelism] {
+        header.extend_from_slice(&cost.to_le_bytes());
+    }
+    header.extend_from_slice(&salt);
+    header.extend_from_slice(&wrapping_nonce);
+    header.extend_from_slice(&payload_nonce);
+    header.extend_from_slice(&((plaintext.0.len() + 16) as u64).to_le_bytes());
+    let wrapped = encrypt(&kek, &wrapping_nonce, &header, dek.as_bytes())?;
+    header.extend_from_slice(&wrapped);
+    let ciphertext = encrypt(dek, &payload_nonce, &header, &plaintext.0)?;
+    header.extend_from_slice(&ciphertext);
+    Ok(header)
+}
+
+pub fn open(file: &[u8], password: &[u8]) -> Result<Vault, FormatError> {
+    open_with_dek(file, password).map(|(vault, _)| vault)
+}
+
+fn open_with_dek(file: &[u8], password: &[u8]) -> Result<(Vault, SecretKey), FormatError> {
+    validate_password(password)?;
+    let header = inspect_header(file)?;
+    let kek = derive_key(password, &header.salt, header.params)?;
+    let dek_bytes = decrypt(
+        &kek,
+        &header.wrapping_nonce,
+        &file[..BASE_HEADER_BYTES],
+        &file[BASE_HEADER_BYTES..HEADER_BYTES],
+    )?;
+    let dek = SecretKey::from_bytes(
+        dek_bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| FormatError::Malformed)?,
+    );
+    let plaintext = decrypt(
+        &dek,
+        &header.payload_nonce,
+        &file[..HEADER_BYTES],
+        &file[HEADER_BYTES..],
+    )?;
+    let vault: Vault = serde_json::from_slice(&plaintext).map_err(|_| FormatError::InvalidModel)?;
+    vault.validate().map_err(|_| FormatError::InvalidModel)?;
+    Ok((vault, dek))
+}
+
+/// Returns a new file; the caller must keep a backup and perform an atomic replacement.
+/// Preserves the DEK, with a fresh salt and fresh nonces; reencrypts the authenticated body.
+pub fn change_password(
+    file: &[u8],
+    old_password: &[u8],
+    new_password: &[u8],
+) -> Result<Vec<u8>, FormatError> {
+    validate_password(new_password)?;
+    let header = inspect_header(file)?;
+    let (vault, dek) = open_with_dek(file, old_password)?;
+    seal_with_dek(&vault, new_password, header.params, &dek)
+}
+
+struct BoundedSecretWriter(Zeroizing<Vec<u8>>);
+
+impl BoundedSecretWriter {
+    fn new() -> Result<Self, FormatError> {
+        // Reserve once so growth never leaves freed copies of plaintext behind.
+        let mut buffer = Zeroizing::new(Vec::new());
+        buffer
+            .try_reserve_exact(MAX_VAULT_BYTES)
+            .map_err(|_| FormatError::LimitExceeded)?;
+        Ok(Self(buffer))
+    }
+}
+
+impl Write for BoundedSecretWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self
+            .0
+            .len()
+            .checked_add(buf.len())
+            .is_none_or(|len| len > MAX_VAULT_BYTES)
+        {
+            return Err(io::Error::other("vault exceeds supported size"));
+        }
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
