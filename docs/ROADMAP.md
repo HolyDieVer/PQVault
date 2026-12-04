@@ -8,8 +8,9 @@ IMPLEMENTATION_STATUS.md records its actual capabilities and environment results
    accessibility behavior; run instrumentation on a disposable synthetic vault.
 2. Harden import: enforce KDBX decompression/KDF budgets, independent 3.x/4.x
    feature-rich fixtures, attachments/history preservation and explicit loss UI.
-3. Add explicit export/import/backup through the Android Storage Access Framework;
-   never overwrite an external source on import. Verify backup restoration.
+3. Native `.pqv` creation/opening and encrypted recovery export now use SAF.
+   Add KDBX warning/import UI and routine backup/export; verify recovery across
+   more providers and device lifecycle transitions.
 4. Build audited sharing workflows around final ML-KEM/ML-DSA APIs: sender key
    enrollment, fingerprints, identity recovery/revocation and replay protection.
 5. Adopt a reviewed standardized hybrid KEM and SLH-DSA only with independent

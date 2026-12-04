@@ -3,6 +3,7 @@ package org.pqvault.app
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -30,6 +31,15 @@ import java.util.Date
 class MainActivity : ComponentActivity() {
     private val vault: VaultViewModel by viewModels()
     private lateinit var content: ComposeView
+    private val createDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        uri?.let { vault.selectDocument(it, create = true) }
+    }
+    private val openDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { vault.selectDocument(it, create = false) }
+    }
+    private val recoveryDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        uri?.let { vault.exportRecovery(it) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,7 +66,12 @@ class MainActivity : ComponentActivity() {
                 onSurfaceVariant = Color(0xFF43566A)
             )
             MaterialTheme(colorScheme = colors) {
-                Surface(Modifier.fillMaxSize()) { VaultApp(state, vault) }
+                Surface(Modifier.fillMaxSize()) {
+                    VaultApp(state, vault,
+                        onCreate = { vault.returnToFiles(); createDocument.launch("PQVault.pqv") },
+                        onOpen = { vault.returnToFiles(); openDocument.launch(arrayOf("*/*")) },
+                        onRecovery = { recoveryDocument.launch("PQVault-recovered.pqv") })
+                }
             }
         }
     }
@@ -66,11 +81,16 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun VaultApp(state: VaultUiState, vault: VaultViewModel) {
-    BackHandler(enabled = state.screen != Screen.Unlock) {
-        if (state.screen == Screen.Entries) vault.lock() else vault.navigate(Screen.Entries)
+private fun VaultApp(state: VaultUiState, vault: VaultViewModel, onCreate: () -> Unit, onOpen: () -> Unit, onRecovery: () -> Unit) {
+    BackHandler(enabled = state.screen != Screen.Files) {
+        when (state.screen) {
+            Screen.Unlock -> vault.returnToFiles()
+            Screen.Entries -> vault.lock()
+            else -> vault.navigate(Screen.Entries)
+        }
     }
-    if (state.screen == Screen.Unlock) { UnlockScreen(state, vault); return }
+    if (state.screen == Screen.Files) { FilesScreen(state, vault, onCreate, onOpen); return }
+    if (state.screen == Screen.Unlock) { UnlockScreen(state, vault, onRecovery); return }
     val selected = state.entries.find { it.id == state.selected }
     Scaffold(
         modifier = Modifier.safeDrawingPadding(),
@@ -82,6 +102,7 @@ private fun VaultApp(state: VaultUiState, vault: VaultViewModel) {
                 }
                 if (state.screen != Screen.Entries) TextButton(onClick = { vault.navigate(Screen.Entries) }, enabled = !state.busy) { Text("К записям") }
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (state.readOnly) Text("Лише читання", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
     ) { padding ->
@@ -92,47 +113,71 @@ private fun VaultApp(state: VaultUiState, vault: VaultViewModel) {
                 Screen.Detail -> selected?.let { DetailScreen(it, state, vault) }
                 Screen.Edit -> EditScreen(selected, state, vault)
                 Screen.Settings -> SettingsScreen(state, vault)
-                Screen.Unlock -> Unit
+                Screen.Unlock, Screen.Files -> Unit
             }
         }
     }
 }
 
 @Composable
-private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel) {
+private fun FilesScreen(state: VaultUiState, vault: VaultViewModel, onCreate: () -> Unit, onOpen: () -> Unit) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(32.dp),
+        verticalArrangement = Arrangement.Center) {
+        Text("PQVault", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(16.dp))
+        Text("Ваші бази, ваші файли", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(12.dp))
+        Text("Створіть зашифровану базу або відкрийте файл PQVault (.pqv).", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(32.dp))
+        Button(onClick = onCreate, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Створити базу") }
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = onOpen, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Відкрити файл") }
+        if (state.hasLegacy) TextButton(onClick = { vault.selectLegacy() }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Відкрити базу попередньої версії") }
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 16.dp)) }
+        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 16.dp))
+        Spacer(Modifier.height(24.dp))
+        Text("Прототип. Лише тестові дані.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel, onRecovery: () -> Unit) {
     // Deliberately remember, never rememberSaveable: no secrets in saved-state bundles.
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
     DisposableEffect(Unit) { onDispose { password = ""; confirmation = "" } }
-    val canSubmit = password.isNotEmpty() && (state.hasVault || password == confirmation) && !state.busy
+    val canSubmit = password.isNotEmpty() && (state.hasVault || password == confirmation) && !state.busy && (state.hasVault || !state.readOnly)
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(32.dp),
         verticalArrangement = Arrangement.Center
     ) {
         Text("PQVault", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(16.dp))
-        Text(if (state.hasVault) "Ваше хранилище закрыто" else "Пароли под вашим контролем", style = MaterialTheme.typography.headlineSmall)
+        Text(if (state.hasVault) "Розблокувати базу" else "Нова база", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
-        Text("Ваши пароли остаются на устройстве.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(state.fileName ?: "База.pqv", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (state.readOnly) Text("Лише читання", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(32.dp))
-        OutlinedTextField(password, { password = it }, label = { Text("Мастер-пароль") },
+        OutlinedTextField(password, { password = it }, label = { Text("Майстер-пароль") },
             modifier = Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         if (!state.hasVault) {
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Повторите пароль") },
+            OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Повторіть пароль") },
                 modifier = Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            Text("Сохраните мастер-пароль. Без него доступ восстановить нельзя.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
+            Text("Збережіть майстер-пароль. Без нього доступ відновити неможливо.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
         }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 16.dp)) }
         Spacer(Modifier.height(24.dp))
         Button(onClick = { val bytes = password.toByteArray(Charsets.UTF_8); password = ""; confirmation = ""; vault.unlock(bytes) },
             enabled = canSubmit, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-            Text(if (state.busy) "Открываем…" else if (state.hasVault) "Разблокировать" else "Создать хранилище")
+            Text(if (state.busy) "Відкриваємо…" else if (state.hasVault) "Розблокувати" else "Створити базу")
         }
+        if (state.hasRecovery) OutlinedButton(onClick = onRecovery, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Зберегти відновлену копію") }
+        TextButton(onClick = { vault.returnToFiles() }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Обрати інший файл") }
         Spacer(Modifier.height(24.dp))
-        Text("Прототип. Только тестовые данные.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Прототип. Лише тестові дані.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -140,9 +185,9 @@ private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel) {
 private fun EntriesScreen(state: VaultUiState, vault: VaultViewModel) {
     var search by remember { mutableStateOf("") }
     Text("Хранилище", style = MaterialTheme.typography.headlineLarge)
-    Text("${state.entries.size} записей · локальное хранение", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
+    Text("${state.entries.size} записів · ${state.fileName ?: "PQVault"}", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { vault.navigate(Screen.Edit) }, enabled = !state.busy) { Text("Добавить") }
+        Button(onClick = { vault.navigate(Screen.Edit) }, enabled = !state.busy && !state.readOnly) { Text("Добавить") }
         OutlinedButton(onClick = { vault.navigate(Screen.Settings) }, enabled = !state.busy) { Text("Настройки") }
     }
     Spacer(Modifier.height(16.dp))
@@ -187,8 +232,8 @@ private fun DetailScreen(entry: EntryView, state: VaultUiState, vault: VaultView
         DetailField("Создано", DateFormat.getDateTimeInstance().format(Date(entry.createdAt * 1000)))
         DetailField("Изменено", DateFormat.getDateTimeInstance().format(Date(entry.modifiedAt * 1000)))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { vault.navigate(Screen.Edit, entry.id) }, enabled = !state.busy) { Text("Изменить") }
-            OutlinedButton(onClick = { confirmDelete = true }, enabled = !state.busy) { Text("Удалить") }
+            Button(onClick = { vault.navigate(Screen.Edit, entry.id) }, enabled = !state.busy && !state.readOnly) { Text("Изменить") }
+            OutlinedButton(onClick = { confirmDelete = true }, enabled = !state.busy && !state.readOnly) { Text("Удалить") }
         }
     }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Удалить запись?") }, text = { Text("Запись будет удалена из этого хранилища.") },

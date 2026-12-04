@@ -1,0 +1,114 @@
+package org.pqvault.app
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+
+data class VaultLocation(val id: String, val name: String, val writable: Boolean = true)
+
+interface DocumentIo {
+    fun read(id: String): InputStream
+    fun write(id: String, bytes: ByteArray)
+}
+
+/** Only encrypted bytes cross this boundary. Providers need not support atomic writes. */
+class VaultFileStorage(private val documents: DocumentIo, private val recovery: File) {
+    private val expected = mutableMapOf<String, ByteArray>()
+
+    fun open(location: VaultLocation): ByteArray {
+        val bytes = readDocument(location.id)
+        validate(bytes)
+        expected[location.id] = digest(bytes)
+        return bytes
+    }
+
+    fun create(location: VaultLocation, encrypted: ByteArray) {
+        check(location.writable) { "Document is read-only" }
+        check(readDocument(location.id).isEmpty()) { "Create target is not empty" }
+        expected[location.id] = digest(byteArrayOf())
+        save(location, encrypted)
+    }
+
+    fun save(location: VaultLocation, encrypted: ByteArray) {
+        check(location.writable) { "Document is read-only" }
+        validate(encrypted)
+        val baseline = expected[location.id] ?: throw IOException("Document has not been opened")
+        // Keep local encrypted edits even if the provider is offline or has changed.
+        writeRecovery(location, "pending", encrypted)
+        val previous = readDocument(location.id)
+        if (!MessageDigest.isEqual(baseline, digest(previous))) throw IOException("Document changed externally")
+        // Stage both versions before touching the external provider. All copies are encrypted.
+        writeRecovery(location, "previous", previous)
+        try {
+            documents.write(location.id, encrypted)
+            if (!MessageDigest.isEqual(digest(readDocument(location.id)), digest(encrypted))) {
+                throw IOException("Document write verification failed")
+            }
+        } catch (error: Exception) {
+            // Never roll back automatically: observed bytes may belong to another writer.
+            // Keep both encrypted versions for explicit recovery to a different document.
+            throw IOException("Document save failed; encrypted recovery retained", error)
+        }
+        expected[location.id] = digest(encrypted)
+        recoveryFile(location, "previous").delete()
+        recoveryFile(location, "pending").delete()
+    }
+
+    fun hasRecovery(location: VaultLocation): Boolean = recoveryFile(location, "pending").isFile
+
+    fun exportRecovery(source: VaultLocation, destination: VaultLocation) {
+        val bytes = recoveryFile(source, "pending").inputStream().use(::readBounded)
+        validate(bytes)
+        create(destination, bytes)
+    }
+
+    private fun recoveryFile(location: VaultLocation, version: String): File {
+        val key = digest(location.id.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+        return File(recovery, "$key.$version.pqv")
+    }
+
+    private fun writeRecovery(location: VaultLocation, version: String, encrypted: ByteArray) {
+        if (!recovery.isDirectory && !recovery.mkdirs()) throw IOException("Recovery directory unavailable")
+        val target = recoveryFile(location, version)
+        val staged = File(target.path + ".tmp")
+        FileOutputStream(staged).use { output -> output.write(encrypted); output.fd.sync() }
+        Files.move(staged.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    private fun readDocument(id: String) = documents.read(id).use(::readBounded)
+
+    private fun readBounded(input: InputStream): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            var count = input.read(buffer)
+            if (count == -1) break
+            if (count == 0) {
+                val one = input.read()
+                if (one == -1) break
+                buffer[0] = one.toByte(); count = 1
+            }
+            if (count > MAX_FILE - output.size()) throw IOException("Vault file exceeds size limit")
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
+    }
+
+    private fun validate(bytes: ByteArray) {
+        if (bytes.size > MAX_FILE || bytes.size < MAGIC.size || !bytes.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) {
+            throw IOException("Not a PQVault file")
+        }
+    }
+
+    private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    companion object {
+        private const val MAX_FILE = 16 * 1024 * 1024 + 144
+        private val MAGIC = byteArrayOf(80, 81, 86, 65, 85, 76, 84, 0)
+    }
+}

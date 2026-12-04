@@ -5,6 +5,13 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performClick
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import androidx.test.espresso.intent.Intents
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
+import java.io.File
 import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -17,18 +24,50 @@ import org.junit.runner.RunWith
 class LockScreenTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun emptyMasterPasswordDoesNotOpenVault() {
-        compose.onNodeWithText("Мастер-пароль").assertIsDisplayed()
-        compose.onNodeWithText("Прототип. Только тестовые данные.").assertIsDisplayed()
-        compose.onNode(hasText("Разблокировать") or hasText("Создать хранилище")).assertIsNotEnabled()
+    @Test fun startupOffersCreateAndOpenBeforeAskingForAPassword() {
+        compose.onNodeWithText("Створити базу").assertIsDisplayed()
+        compose.onNodeWithText("Відкрити файл").assertIsDisplayed()
+        compose.onNodeWithText("Майстер-пароль").assertDoesNotExist()
+        compose.onNodeWithText("Прототип. Лише тестові дані.").assertIsDisplayed()
         compose.onNodeWithText("PQVault").assertIsDisplayed()
     }
 
+    @Test fun cancellingCreationPickerReturnsToTheFileActions() {
+        Intents.init()
+        try {
+            Intents.intending(hasAction(Intent.ACTION_CREATE_DOCUMENT))
+                .respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
+            compose.onNodeWithText("Створити базу").performClick()
+            Intents.intended(hasAction(Intent.ACTION_CREATE_DOCUMENT))
+            compose.onNodeWithText("Створити базу").assertIsDisplayed()
+            compose.onNodeWithText("Відкрити файл").assertIsDisplayed()
+        } finally { Intents.release() }
+    }
+
+    @Test fun cancellingOpenPickerDoesNotOpenAnEmptyVault() {
+        Intents.init()
+        try {
+            Intents.intending(hasAction(Intent.ACTION_OPEN_DOCUMENT))
+                .respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
+            compose.onNodeWithText("Відкрити файл").performClick()
+            Intents.intended(hasAction(Intent.ACTION_OPEN_DOCUMENT))
+            compose.onNodeWithText("Майстер-пароль").assertDoesNotExist()
+            compose.onNodeWithText("Відкрити файл").assertIsDisplayed()
+        } finally { Intents.release() }
+    }
+
     @Test fun backgroundingClearsAnUnsubmittedMasterPassword() {
-        compose.onNodeWithText("Мастер-пароль").performTextInput("test-only-unsubmitted")
+        val fixture = File(compose.activity.filesDir, "vault.pqv")
+        if (!fixture.exists()) {
+            val handle = NativeBridge.create("ui-test-only".toByteArray())
+            try { fixture.writeBytes(NativeBridge.save(handle)) } finally { NativeBridge.close(handle) }
+        }
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithText("Відкрити базу попередньої версії").performClick()
+        compose.onNodeWithText("Майстер-пароль").performTextInput("test-only-unsubmitted")
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        compose.onNodeWithText("Мастер-пароль").assertTextEquals("Мастер-пароль", "")
-        compose.onNode(hasText("Разблокировать") or hasText("Создать хранилище")).assertIsNotEnabled()
+        compose.onNodeWithText("Майстер-пароль").assertTextEquals("Майстер-пароль", "")
+        compose.onNodeWithText("Розблокувати").assertIsNotEnabled()
     }
 }

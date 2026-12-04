@@ -33,7 +33,7 @@ class CreationStateTest {
             NativeBridge.upsert(source, "{\"id\":\"55555555-5555-4555-8555-555555555555\",\"title\":\"Creation fixture\",\"username\":\"synthetic\",\"password\":\"test-only\",\"url\":\"\",\"notes\":\"\",\"category\":null,\"created_at\":1,\"modified_at\":1}")
             val before = NativeBridge.save(source)
             val file = File(directory, "vault.pqv").apply { writeBytes(before) }
-            InstrumentationRegistry.getInstrumentation().runOnMainSync { vm.unlock(password.toByteArray()) }
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { vm.selectLegacy(); vm.unlock(password.toByteArray()) }
             val opened = runBlocking { withTimeout(30_000) { vm.ui.first { it.screen == Screen.Entries } } }
             assertTrue(opened.entries.any { it.title == "Creation fixture" })
             assertTrue(before.contentEquals(file.readBytes()))

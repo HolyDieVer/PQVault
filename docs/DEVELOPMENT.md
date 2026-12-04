@@ -47,7 +47,8 @@ Native output: `target/aarch64-linux-android/release/libpqvault_ffi.so`, copied
 into `android/app/src/main/jniLibs/arm64-v8a/` before packaging. LOAD segments
 use16KiB alignment. APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-`build-apk.sh` builds the APK and instrumentation-test source. It does not install
+`build-apk.sh` builds native libraries, runs Kotlin/JNI JVM unit tests, builds the
+APK and compiles instrumentation-test source. It does not install
 the APK or execute device tests. Debug signing is for local development.
 
 ## Ordinary Linux x86_64 host
@@ -82,8 +83,11 @@ show/hide, wrong passwords, deletion, light/dark, landscape, large text and
 accessibility. Memory erasure, Keystore backing and screenshot/IME behavior need
 device validation. The Keystore auxiliary key is provisioned but does not enable
 biometric or device-bound unlock. The portable vault still needs its password.
-Deleting app data loses the private file. External backup/import UI and PQC
-identity enrollment/sharing screens are not implemented. KDBX is a Rust API.
+Native `.pqv` Create/Open and encrypted recovery-copy export use the Android
+document picker. Existing private vaults have a legacy open action. Deleting
+app data loses private/recovery copies; external documents remain in their selected
+provider. KDBX import and PQC identity/sharing screens are not implemented.
+See FILE_STORAGE.md for partial-write/recovery and lifecycle semantics.
 
 ## CodeGraph
 

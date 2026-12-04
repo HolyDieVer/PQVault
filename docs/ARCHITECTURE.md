@@ -40,11 +40,14 @@ bounded byte array. List snapshots omit password fields; reveal releases only on
 selected password as mutable bytes. Sanitized exceptions disclose no crypto details.
 A mutex serializes native sessions; panics cannot unwind across JNI.
 
-Android runs native work on Dispatchers.IO and file writes through AtomicFile in
-application-private storage. On failure to persist a mutation, the session is
-closed and the previous disk file can be reopened. Background lock immediately
-clears UI state and invalidates pending operations by generation, then disposes
-native sessions after any in-flight operation completes. No analytics, crash
+Android0.2.0 selects vault files with CreateDocument/OpenDocument. Native work and
+document IO run on Dispatchers.IO. VaultFileStorage stages encrypted recovery,
+detects observed external changes and verifies writes; provider writes are not
+universally atomic. Failure locks the session and permits recovery to a new file.
+The legacy private vault and recovery staging use app-private atomic writes.
+NativeSessionLease owns pending input/handles independently of provider IO, so
+background lock wipes waiting passwords and closes native sessions without waiting
+for a blocked document provider. See FILE_STORAGE.md. No analytics, crash
 reporter or network permission is configured. Screenshot capture and platform
 backup are disabled. Runtime checks remain necessary; these settings do not
 protect a compromised OS or keyboard.

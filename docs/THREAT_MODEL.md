@@ -17,7 +17,7 @@ sender public-key bindings and integrity of the encrypted file.
 | Lost/forgotten master password | Portable password-protected file | No recovery service, escrow or hidden backdoor |
 | Background or screenshots | Automatic lock, FLAG_SECURE, ten-second reveal | Accessibility services, malicious IME, OS/root compromise remain outside protection |
 | Memory disclosure after lock | Zeroize native keys/model and clear byte buffers/UI | No absolute erasure guarantee across all platform and dependency copies |
-| Interrupted save | App-private AtomicFile replacement | Storage loss/corruption and deliberate deletion still require independent backups |
+| Interrupted save | Encrypted local recovery staging, digest checks, verified document writes; atomic legacy storage | External providers may partially write or race; explicit recovery/new-file export may be required |
 
 Argon2's work memory and AES key schedules enable explicit zeroization. However,
 Rust stack/register copies, compiler spills, allocator history, Serde scratch
