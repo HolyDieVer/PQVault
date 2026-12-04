@@ -34,9 +34,11 @@ Hybrid and SLH-DSA capabilities are not silently substituted with weaker schemes
 format. Preservation and tested compatibility are in KDBX_COMPATIBILITY.md.
 
 `pqvault-ffi` owns opaque positive random session handles. Native sessions keep
-the unlocked model and zeroized master bytes needed for encrypted saves. The
-Android caller holds no master password after unlock; JNI overwrites the supplied
-bounded byte array. List snapshots omit password fields; reveal releases only one
+the unlocked model and a zeroizing KEK with its salt/KDF context (Android0.6.0).
+Master bytes are no longer retained by Session; each save generates a temporary
+fresh DEK and nonces and rebuilds both authenticated v1 headers. JNI overwrites
+the supplied bounded password byte array; platform String/IME copies remain
+best-effort, not an absolute erasure guarantee. List snapshots omit password fields; reveal releases only one
 selected password as mutable bytes. Sanitized exceptions disclose no crypto details.
 A mutex serializes native sessions; panics cannot unwind across JNI.
 
@@ -56,4 +58,7 @@ DeviceKey provisions a reserved auxiliary AES-256 key in Android Keystore. It
 does not wrap the vault or store a password in this bootstrap. Device-bound
 unlock/biometrics and Autofill are future interfaces, not delivered features.
 
-Linux UI, synchronization and recovery are future consumers of the same crates.
+Локальные копии/восстановление используют существующий `.pqv` и SAF.
+Кандидат файла аутентифицируется до смены текущего выбора; fixed ciphertext
+экспортируется отдельно. Linux UI и синхронизация остаются будущими потребителями.
+Личные PQC-архивы — только PERSONAL_PQC_BACKUP_SPEC.md, без внедрения.

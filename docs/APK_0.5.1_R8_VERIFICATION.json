@@ -1,0 +1,24 @@
+{
+  "apk": "/sdcard/Download/PQVault-0.5.1-r8-4c425d2d.apk",
+  "versionName": "0.5.1-prototype",
+  "versionCode": 6,
+  "sha256": "4c425d2d6d8349063efcdef2ad9e67ac01864a69a19d262868ee2bcac3ffc6dd",
+  "certificate_sha256": "255ec2d50c442ab6446d1ade278776dd841154329ffc809352f9c90eb56dfc49",
+  "size_bytes": 2253893,
+  "previous_size_bytes": 11686657,
+  "reduction_percent": 80.71,
+  "contents": {
+    "previous_debug": {
+      "apk": 11686657,
+      "dex_compressed": 9869410,
+      "native": 1065312,
+      "resources": 478414
+    },
+    "optimized_release": {
+      "apk": 2253893,
+      "dex_compressed": 1007489,
+      "native": 1065312,
+      "resources": 112165
+    }
+  }
+}

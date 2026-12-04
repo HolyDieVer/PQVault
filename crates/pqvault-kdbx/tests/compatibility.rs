@@ -161,6 +161,7 @@ fn export_requires_writer_warning_acknowledgement_and_preserves_supported_fields
     let cat = Category {
         id: "55555555-5555-4555-8555-555555555555".into(),
         name: "Synthetic category".into(),
+        icon_id: "folder".into(),
     };
     vault.add_category(cat).unwrap();
     let mut entry = Entry::new("Synthetic account", "test-user", "synthetic-password").unwrap();

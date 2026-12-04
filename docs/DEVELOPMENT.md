@@ -45,11 +45,15 @@ No systemd, kernel/binfmt setup or background service is required.
 
 Native output: `target/aarch64-linux-android/release/libpqvault_ffi.so`, copied
 into `android/app/src/main/jniLibs/arm64-v8a/` before packaging. LOAD segments
-use16KiB alignment. APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
+use16KiB alignment. Optimized APK: `android/app/build/outputs/apk/release/app-release.apk`.
+Debug/test output remains `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-`build-apk.sh` builds native libraries, runs Kotlin/JNI JVM unit tests, builds the
-APK and compiles instrumentation-test source. It does not install
-the APK or execute device tests. Debug signing is for local development.
+`build-apk.sh` builds native libraries, runs Kotlin/JNI JVM unit tests for both
+debug/release classpaths, builds debug and R8/resource-shrunk release APKs, compiles
+debug instrumentation source and verifies optimized DEX JNI/factory/wipe contracts.
+The verifier also rejects four deliberately damaged in-memory DEX copies. It does not install
+the APK or execute device tests. Both prototype variants use the existing development signer for local updates.
+This is not a production release key. See [R8.md](R8.md).
 
 ## Ordinary Linux x86_64 host
 
@@ -96,3 +100,13 @@ Use `codegraph explore "SessionStore seal receive_dek"` before locating/editing
 code. `.codegraph/.gitignore` is versioned; its generated database/logs remain
 local. On a fresh clone the user can build the index with `codegraph init --yes .`.
 See project AGENTS.md.
+
+Android0.5.1 adds 26 publisher-verified lint build-tool artifacts for the first
+release lint run. Existing app dependency versions/lockfile are unchanged.
+Publisher URLs, digest types and pinned SHA-256 values: [R8_LINT_PROVENANCE.json](R8_LINT_PROVENANCE.json).
+
+Android0.6.0: сборка сохраняет R8/resource shrinking и pinned dependencies.
+Новые JVM-тесты проверяют fixed backup snapshot, ошибки/повторы экспорта,
+независимое JNI-переоткрытие и lock во время native save/provider read.
+Новые BackupRestoreStateTest проверяют кандидатов и delayed callbacks, но статус
+их выполнения нужно сообщать отдельно от `compileDebugAndroidTestKotlin`.

@@ -1,0 +1,66 @@
+{
+  "apk": "/sdcard/Download/PQVault-0.6.0-r8-1bb6e3a8.apk",
+  "sha256_file": "/sdcard/Download/PQVault-0.6.0-r8-1bb6e3a8.apk.sha256",
+  "sha256": "1bb6e3a8ca8c1204364e8e2c0c9bb47d04a8ff22b4d58a6f086946d973e1443b",
+  "bytes": 2271973,
+  "version_name": "0.6.0-prototype",
+  "version_code": 7,
+  "signer_sha256": "255ec2d50c442ab6446d1ade278776dd841154329ffc809352f9c90eb56dfc49",
+  "signer_matches_0_5_1": true,
+  "apk_signature_v2": true,
+  "arm64_load_alignment": [
+    16384,
+    16384,
+    16384
+  ],
+  "not_debuggable": true,
+  "internet_permission": false,
+  "verified_at_utc": "2026-12-04T22:31:30.112671+00:00",
+  "rust_tests": 62,
+  "rust_fmt_clippy_jni_smoke": "passed",
+  "build_script": "passed",
+  "jvm_build_run": {
+    "Debug": {
+      "tests": 44,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "Release": {
+      "tests": 44,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "jvm_final_run": {
+    "Debug": {
+      "tests": 45,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "Release": {
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "unique_jvm_cases_per_variant": 45,
+  "r8_contract": {
+    "jni_methods": 13,
+    "offline_notices_and_icons": true,
+    "public_view_model_constructor": true,
+    "rejected_artifact_mutations": 4,
+    "wipe_methods": 10
+  },
+  "android_instrumentation": "compiled_only",
+  "android_device_execution": false,
+  "optimized_release_device_execution": false,
+  "connected_adb_devices": 0,
+  "pqc_personal_archives": "specification_only",
+  "local_format_version": 1,
+  "local_kem": 0,
+  "local_signature": 0
+}

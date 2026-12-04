@@ -27,28 +27,34 @@ class VaultFileStorage(private val documents: DocumentIo, private val recovery: 
         return bytes
     }
 
-    fun create(location: VaultLocation, encrypted: ByteArray) {
+    fun create(location: VaultLocation, encrypted: ByteArray, continueOperation: () -> Boolean = { true }) {
+        check(continueOperation()) { "Operation invalidated" }
         check(location.writable) { "Document is read-only" }
         check(readDocument(location.id).isEmpty()) { "Create target is not empty" }
+        check(continueOperation()) { "Operation invalidated" }
         expected[location.id] = digest(byteArrayOf())
-        save(location, encrypted)
+        save(location, encrypted, continueOperation)
     }
 
-    fun save(location: VaultLocation, encrypted: ByteArray) {
+    fun save(location: VaultLocation, encrypted: ByteArray, continueOperation: () -> Boolean = { true }) {
+        check(continueOperation()) { "Operation invalidated" }
         check(location.writable) { "Document is read-only" }
         validate(encrypted)
         val baseline = expected[location.id] ?: throw IOException("Document has not been opened")
         // Keep local encrypted edits even if the provider is offline or has changed.
         writeRecovery(location, "pending", encrypted)
         val previous = readDocument(location.id)
+        check(continueOperation()) { "Operation invalidated; encrypted recovery retained" }
         if (!MessageDigest.isEqual(baseline, digest(previous))) throw IOException("Document changed externally")
         // Stage both versions before touching the external provider. All copies are encrypted.
         writeRecovery(location, "previous", previous)
         try {
+            check(continueOperation()) { "Operation invalidated" }
             documents.write(location.id, encrypted)
             if (!MessageDigest.isEqual(digest(readDocument(location.id)), digest(encrypted))) {
                 throw IOException("Document write verification failed")
             }
+            check(continueOperation()) { "Operation invalidated; encrypted recovery retained" }
         } catch (error: Exception) {
             // Never roll back automatically: observed bytes may belong to another writer.
             // Keep both encrypted versions for explicit recovery to a different document.
@@ -61,10 +67,16 @@ class VaultFileStorage(private val documents: DocumentIo, private val recovery: 
 
     fun hasRecovery(location: VaultLocation): Boolean = recoveryFile(location, "pending").isFile
 
-    fun exportRecovery(source: VaultLocation, destination: VaultLocation) {
+    fun exportRecovery(source: VaultLocation, destination: VaultLocation, continueOperation: () -> Boolean = { true }) {
         val bytes = recoveryFile(source, "pending").inputStream().use(::readBounded)
         validate(bytes)
-        create(destination, bytes)
+        exportBackup(source, destination, bytes, continueOperation)
+    }
+
+    /** Export an already encrypted, fixed snapshot; never write or reread the source. */
+    fun exportBackup(source: VaultLocation, destination: VaultLocation, encrypted: ByteArray, continueOperation: () -> Boolean = { true }) {
+        check(source.id != destination.id) { "Choose a separate backup document" }
+        create(destination, encrypted, continueOperation)
     }
 
     private fun recoveryFile(location: VaultLocation, version: String): File {

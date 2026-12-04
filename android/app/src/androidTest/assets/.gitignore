@@ -1,0 +1,2 @@
+# Explicit synthetic encrypted fixture; all other vault files stay ignored.
+!readonly-test.pqv

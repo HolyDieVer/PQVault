@@ -11,10 +11,21 @@ use thiserror::Error;
 use uuid::Uuid;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
+pub mod password;
+
 pub const MAX_ENTRIES: usize = 10_000;
 pub const MAX_CATEGORIES: usize = 1_000;
 pub const MAX_PASSWORD_BYTES: usize = 65_536;
 pub const MAX_NOTES_BYTES: usize = 1_048_576;
+pub const MAX_ICON_ID_BYTES: usize = 64;
+
+fn default_entry_icon() -> String {
+    "key".into()
+}
+
+fn default_category_icon() -> String {
+    "folder".into()
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CoreError {
@@ -44,6 +55,8 @@ pub struct Entry {
     pub url: String,
     pub notes: String,
     pub category: Option<String>,
+    #[serde(default = "default_entry_icon")]
+    pub icon_id: String,
     pub created_at: u64,
     pub modified_at: u64,
 }
@@ -77,6 +90,7 @@ impl Entry {
             url: String::new(),
             notes: String::new(),
             category: None,
+            icon_id: default_entry_icon(),
             created_at: now,
             modified_at: now,
         };
@@ -94,6 +108,7 @@ impl Entry {
             || self.notes.len() > MAX_NOTES_BYTES
             || self.created_at > self.modified_at
             || self.category.as_ref().is_some_and(|id| !valid_id(id))
+            || !valid_icon_id(&self.icon_id)
         {
             return Err(CoreError::InvalidModel);
         }
@@ -106,11 +121,17 @@ impl Entry {
 pub struct Category {
     pub id: String,
     pub name: String,
+    #[serde(default = "default_category_icon")]
+    pub icon_id: String,
 }
 
 impl Category {
     pub fn validate(&self) -> Result<(), CoreError> {
-        if !valid_id(&self.id) || self.name.trim().is_empty() || self.name.len() > 512 {
+        if !valid_id(&self.id)
+            || self.name.trim().is_empty()
+            || self.name.len() > 512
+            || !valid_icon_id(&self.icon_id)
+        {
             return Err(CoreError::InvalidModel);
         }
         Ok(())
@@ -226,6 +247,25 @@ impl Vault {
         self.categories.push(category);
         Ok(())
     }
+
+    /// Updates a flat group's presentation without changing its ID or entries.
+    pub fn upsert_category(&mut self, category: Category) -> Result<(), CoreError> {
+        category.validate()?;
+        if let Some(existing) = self.categories.iter_mut().find(|c| c.id == category.id) {
+            *existing = category;
+            Ok(())
+        } else {
+            self.add_category(category)
+        }
+    }
+}
+
+fn valid_icon_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ICON_ID_BYTES
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn valid_id(id: &str) -> bool {

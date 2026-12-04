@@ -226,6 +226,7 @@ fn project_database(db: &Database) -> Result<(Vault, Vec<Warning>), Error> {
             .add_category(Category {
                 id: group.id().uuid().to_string(),
                 name,
+                icon_id: "folder".into(),
             })
             .map_err(|_| Error::InvalidModel)?;
     }
@@ -290,6 +291,7 @@ fn project_database(db: &Database) -> Result<(Vault, Vec<Warning>), Error> {
             },
             created_at,
             modified_at,
+            icon_id: "key".into(),
         };
         vault.insert(entry).map_err(|_| Error::InvalidModel)?;
     }

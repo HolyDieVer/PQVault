@@ -47,8 +47,10 @@ externally selected documents are not automatically deleted.
 ## Lifecycle and validation
 
 NativeSessionLease owns pending password bytes, native handle and epoch outside
-the document mutex. Background lock immediately wipes pending master/entry input
-and invalidates registration. Native handles register before provider persistence;
+the document mutex. Background exit immediately wipes pending master/entry input
+and invalidates registration. Android0.5.0 retains only a stable unlocked session
+for a configurable grace period (default30seconds); pending unlock/create/save
+still locks immediately. Manual lock is immediate. See AUTO_LOCK.md. Native handles register before provider persistence;
 late cancelled handles close. Native cleanup does not wait for provider IO; an
 in-flight bounded Rust operation can finish before its mutex permits close.
 
@@ -63,3 +65,37 @@ encrypted roundtrip. Lease tests cover pending erasure, stale registration and
 native close while a controlled file writer remains blocked. Android tests cover
 startup actions, cancellation, background clearing and legacy preservation;
 they are compiled, with device execution/provider UX QA still required.
+
+## Копии и восстановление — Android0.6.0
+
+Кнопка настроек «Зберегти зашифровану копію» сначала шифрует фиксированный снимок
+модели, затем блокирует базу и открывает CreateDocument. Включены записи после
+«Зберегти»; незавершённый редактор не включён, а незавершённые save блокируют
+экспорт. Снимок в ViewModel содержит только ciphertext, без пароля/ключей,
+не переживает process death и не попадает в saved-state/preferences.
+При отмене picker снимок освобождается; при ошибке его можно экспортировать в
+новый файл повторно, не разблокируя native session. Успешное открытие другой
+базы/возврат к списку файлов освобождают старый снимок.
+
+`exportBackup` использует существующий create-only/проверяемый save и encrypted
+staging. Он не читает/меняет source и не удаляет source pending recovery.
+Назначение должно быть отдельным пустым файлом; отказ/partial write/read-back
+mismatch не считается успехом. Проверка epoch после блокирующих чтений отменяет
+ещё не начатую запись; уже переданный провайдеру write может завершиться после
+lock. Универсального атомарного cancel/CAS/rename у SAF нет. Recovery при отмене
+сохраняется. Запоздалые callback не меняют active location и не открывают UI.
+
+OpenDocument, legacy и экспорт recovery выбирают **кандидата**. Active location
+меняется после успешных native unlock/проверки модели; раньше исходник не
+перезаписывается. При ошибке/повреждении/неверном пароле доступен возврат к
+прежнему документу. SAF callbacks доставляются VM после открытия foreground gate;
+URI не является секретом, пароли в callbacks/Bundles отсутствуют.
+
+Независимая копия `.pqv` и master нужны на другом совместимом устройстве,
+без прежнего Keystore. Копия только на потерянном телефоне не помогает.
+Забытый master восстановить нельзя. Место выбирает пользователь; приложение
+не имеет INTERNET permission/аккаунтов/сервиса синхронизации.
+
+Старая копия после библиотечной смены master требует прежний пароль: байты
+снимка не меняются вместе с рабочим файлом. Нужна новая проверенная копия
+с новым паролем; прежний пароль нужен, пока нужны старые копии.

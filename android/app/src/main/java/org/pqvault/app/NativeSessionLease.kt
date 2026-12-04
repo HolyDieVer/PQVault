@@ -32,6 +32,13 @@ class NativeSessionLease {
         if (handle == native) handle = 0L
     }
 
+    /** Wipe input and reject old requests while retaining an established session for its grace period. */
+    fun invalidatePending() = synchronized(guard) {
+        generation.incrementAndGet()
+        password?.fill(0)
+        password = null
+    }
+
     /** Invalidate pending registration, wipe waiting input, and return the handle to close. */
     fun lock(): Long = synchronized(guard) {
         generation.incrementAndGet()

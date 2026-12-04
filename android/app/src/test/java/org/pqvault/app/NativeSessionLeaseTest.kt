@@ -79,4 +79,29 @@ class NativeSessionLeaseTest {
         lease.lock()
         assertArrayEquals(ByteArray(current.size), current)
     }
+    @Test fun graceInvalidatesPendingSecretsAndLateResultsWhileKeepingRegisteredNativeSession() {
+        val lease = NativeSessionLease()
+        val native = NativeBridge.create("grace-lease-test-master".toByteArray())
+        try {
+            val epoch = lease.epoch()
+            assertTrue(lease.register(native, epoch))
+            val pending = "pending-synthetic-input".toByteArray()
+            lease.beginPassword(pending)
+            val result = SecretBuffer()
+            val request = result.begin()
+            lease.invalidatePending()
+            result.clear()
+            assertEquals(native, lease.current())
+            assertNotEquals(epoch, lease.epoch())
+            assertArrayEquals(ByteArray(pending.size), pending)
+            val late = "late-synthetic-result".toByteArray()
+            assertFalse(result.complete(request, late))
+            assertArrayEquals(ByteArray(late.size), late)
+            assertTrue(NativeBridge.snapshot(native).contains("entries"))
+            assertFalse(lease.register(native, epoch))
+            assertEquals(native, lease.lock())
+            assertEquals(0L, lease.current())
+        } finally { NativeBridge.close(native) }
+    }
+
 }

@@ -29,6 +29,7 @@ fn validation_rejects_missing_categories_and_invalid_timestamps() {
         .add_category(Category {
             id: "550e8400-e29b-41d4-a716-446655440000".into(),
             name: "Personal".into(),
+            icon_id: "folder".into(),
         })
         .unwrap();
     vault.insert(entry).unwrap();
@@ -46,6 +47,7 @@ fn malformed_ids_oversized_fields_and_duplicate_categories_are_rejected() {
     let category = Category {
         id: "550e8400-e29b-41d4-a716-446655440000".into(),
         name: "Personal".into(),
+        icon_id: "folder".into(),
     };
     vault.add_category(category.clone()).unwrap();
     assert!(vault.add_category(category).is_err());

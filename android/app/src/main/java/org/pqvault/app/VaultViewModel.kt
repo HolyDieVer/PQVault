@@ -2,12 +2,16 @@ package org.pqvault.app
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -19,11 +23,12 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
-enum class Screen { Files, Unlock, Entries, Detail, Edit, Settings }
+enum class Screen { Files, Unlock, Entries, Detail, Edit, GroupEdit, Settings }
 
 data class EntryView(
     val id: String, val title: String, val username: String, val url: String,
-    val notes: String, val category: String?, val createdAt: Long, val modifiedAt: Long
+    val notes: String, val category: String?, val createdAt: Long, val modifiedAt: Long,
+    val iconId: String = "key",
 )
 
 data class VaultUiState(
@@ -33,23 +38,57 @@ data class VaultUiState(
     val fileName: String? = null,
     val readOnly: Boolean = false,
     val hasRecovery: Boolean = false,
+    val canReturnToCurrent: Boolean = false,
+    val hasBackupSnapshot: Boolean = false,
+    val backupTime: Long? = null,
+    val inputRevision: Long = 0L,
+    val notice: String? = null,
     val busy: Boolean = false,
     val error: String? = null,
     val entries: List<EntryView> = emptyList(),
-    val categories: Map<String, String> = emptyMap(),
+    val categories: Map<String, GroupView> = emptyMap(),
+    val entryFilter: EntryFilter = EntryFilter.Groups,
+    val editingGroup: String? = null,
     val selected: String? = null,
     val revealed: ByteArray? = null,
+    val generatorOpen: Boolean = false,
+    val generatorOptions: GeneratorOptions = GeneratorOptions(),
+    val generatorBusy: Boolean = false,
+    val generated: ByteArray? = null,
+    val generatorError: String? = null,
     val darkTheme: Boolean? = null,
+    val autoLockSeconds: Int = AutoLockSettings.DEFAULT_SECONDS,
 )
 
-class VaultViewModel(application: Application) : AndroidViewModel(application) {
+class VaultViewModel @JvmOverloads constructor(
+    application: Application,
+    private val passwordNative: PasswordNative = JniPasswordNative,
+    private val persistenceNative: VaultPersistenceNative = JniVaultPersistenceNative,
+) : AndroidViewModel(application) {
     private val documents = AndroidDocumentIo(application)
     private val files = VaultFileStorage(documents, File(application.filesDir, "vault-recovery"))
     @Volatile private var location: VaultLocation? = null
+    @Volatile private var candidate: VaultLocation? = null
+    // Ciphertext only, never saved in a Bundle/preferences. Survives the deliberate lock before SAF.
+    private data class BackupSnapshot(val source: VaultLocation, val encrypted: ByteArray, val capturedAt: Long)
+    private var backup: BackupSnapshot? = null
     @Volatile private var newDocument = false
     private val preferences = application.getSharedPreferences("appearance", 0)
     private val leases = NativeSessionLease()
+    private val saver = VaultSessionSaver(leases, persistenceNative)
     private val revealGeneration = AtomicLong(0)
+    private val entryCopy = SecretBuffer()
+    private val generator = SecretBuffer()
+    private var generatorRequest = 0L
+    private val clipboard = AndroidPasswordClipboard.get(application)
+    private val clipboardOwner = Any()
+    private val lifecycleOwners = ForegroundOwners()
+    private var backgrounded = false
+    private var autoLockJob: Job? = null
+    private val autoLock = BackgroundAutoLock(SystemClock::elapsedRealtime, { milliseconds, action ->
+        autoLockJob?.cancel()
+        autoLockJob = viewModelScope.launch { delay(milliseconds); action() }
+    }, ::lock)
     private val operation = Mutex()
     private val cleanupJob = SupervisorJob()
     private val cleanupScope = CoroutineScope(Dispatchers.IO + cleanupJob)
@@ -57,19 +96,28 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val ui = state.asStateFlow()
 
     private fun lockedState() = VaultUiState(
-        screen = if (location == null) Screen.Files else Screen.Unlock,
-        hasVault = location != null && !newDocument,
+        screen = if (candidate == null && location == null) Screen.Files else Screen.Unlock,
+        hasVault = (candidate ?: location) != null && !newDocument,
         hasLegacy = documents.legacyLocation() != null,
-        fileName = location?.name,
-        readOnly = location?.writable == false,
-        hasRecovery = location?.let(files::hasRecovery) ?: false,
+        fileName = (candidate ?: location)?.name,
+        readOnly = (candidate ?: location)?.writable == false,
+        hasRecovery = (candidate ?: location)?.let(files::hasRecovery) ?: false,
+        canReturnToCurrent = location != null && candidate != null,
+        hasBackupSnapshot = backup != null,
+        backupTime = backup?.capturedAt,
+        inputRevision = leases.epoch(),
         darkTheme = when (preferences.getString("theme", "system")) {
             "dark" -> true; "light" -> false; else -> null
-        }
+        },
+        autoLockSeconds = AutoLockSettings.storedSeconds(runCatching {
+            preferences.getInt("auto-lock-seconds", AutoLockSettings.DEFAULT_SECONDS)
+        }.getOrDefault(AutoLockSettings.DEFAULT_SECONDS))
     )
 
     fun selectDocument(uri: Uri, create: Boolean) {
-        returnToFiles()
+        if (backgrounded) return
+        if (state.value.busy) return
+        lock()
         val epoch = leases.epoch()
         state.value = state.value.copy(busy = true)
         viewModelScope.launch {
@@ -86,7 +134,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (selected != null && leases.epoch() == epoch) {
-                    location = selected; newDocument = create; state.value = lockedState()
+                    candidate = selected; newDocument = create; state.value = lockedState()
                 }
             } catch (_: Exception) {
                 if (leases.epoch() == epoch) state.value = lockedState().copy(error = "Не вдалося відкрити файл. Оберіть доступну базу PQVault (.pqv).")
@@ -95,20 +143,104 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectLegacy() {
-        returnToFiles()
-        location = documents.legacyLocation()
+        if (backgrounded || state.value.busy) return
+        lock()
+        candidate = documents.legacyLocation()
         newDocument = false
         state.value = lockedState()
     }
 
     fun returnToFiles() {
         lock()
-        location = null; newDocument = false
+        candidate = null; newDocument = false
+        clearBackup()
+        state.value = lockedState().copy(screen = Screen.Files, canReturnToCurrent = location != null)
+    }
+
+    fun returnToCurrent() {
+        if (backgrounded || state.value.busy || location == null) return
+        lock()
+        candidate = null; newDocument = false
         state.value = lockedState()
     }
 
-    fun exportRecovery(uri: Uri) {
+    private fun clearBackup() {
+        // Ciphertext may still be owned by an in-flight provider write; do not mutate it.
+        backup = null
+    }
+
+    /** Capture committed model state before opening SAF; editor input is deliberately excluded. */
+    fun prepareBackup(onReady: () -> Unit) {
+        if (backgrounded || state.value.busy) return
         val source = location ?: return
+        val current = leases.current()
+        if (current <= 0L || candidate != null || newDocument) return
+        val epoch = leases.epoch()
+        val capturedAt = System.currentTimeMillis()
+        clearBackup()
+        hideSecret(); entryCopy.clear(); closeGenerator()
+        state.value = state.value.copy(busy = true, error = null, notice = null, hasBackupSnapshot = false, backupTime = null)
+        viewModelScope.launch {
+            var encrypted: ByteArray? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    operation.withLock {
+                        encrypted = saver.snapshot(current, epoch)
+                    }
+                }
+                if (leases.epoch() != epoch || leases.current() != current || encrypted == null) return@launch
+                // This is an intentional export of ciphertext while locked, independent of native leases.
+                lock()
+                backup = BackupSnapshot(source, encrypted!!, capturedAt)
+                encrypted = null
+                state.value = lockedState().copy(notice = "Копію зафіксовано до вибору місця. Вона містить збережені записи; незбережене введення редактора не включено.")
+                onReady()
+            } catch (_: Exception) {
+                if (leases.epoch() == epoch) {
+                    lock()
+                    state.value = state.value.copy(error = "Не вдалося підготувати копію. Відкрийте базу й спробуйте ще раз; вихідний файл не змінено.")
+                }
+            } finally { encrypted?.fill(0) }
+        }
+    }
+
+    fun cancelBackup() {
+        if (state.value.busy) return
+        clearBackup()
+        state.value = state.value.copy(hasBackupSnapshot = false, backupTime = null, notice = "Експорт скасовано; вихідний файл не змінено.")
+    }
+
+    fun exportBackup(uri: Uri) {
+        if (backgrounded || state.value.busy) return
+        val captured = backup ?: run {
+            state.value = state.value.copy(error = "Снімок недоступний. Відкрийте базу й створіть копію знову.")
+            return
+        }
+        val epoch = leases.epoch()
+        state.value = state.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    operation.withLock {
+                        if (leases.epoch() != epoch) return@withLock
+                        val target = documents.location(uri)
+                        if (leases.epoch() != epoch) return@withLock
+                        files.exportBackup(captured.source, target, captured.encrypted) { leases.epoch() == epoch }
+                    }
+                }
+                if (leases.epoch() == epoch) {
+                    clearBackup()
+                    state.value = lockedState().copy(notice = "Зашифровану копію записано й перевірено читанням. Для відновлення потрібні цей файл і майстер-пароль.")
+                }
+            } catch (_: Exception) {
+                if (leases.epoch() == epoch) state.value = lockedState().copy(error = "Копію не підтверджено. Оберіть новий порожній файл і повторіть експорт; вихідну базу не змінено.")
+            }
+        }
+    }
+
+    fun exportRecovery(uri: Uri) {
+        if (backgrounded) return
+        val source = candidate ?: location ?: return
         if (!files.hasRecovery(source)) return
         lock()
         val epoch = leases.epoch()
@@ -119,12 +251,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     operation.withLock {
                         val target = documents.location(uri)
                         if (leases.epoch() != epoch) return@withLock null
-                        files.exportRecovery(source, target)
+                        files.exportRecovery(source, target) { leases.epoch() == epoch }
                         target
                     }
                 }
                 if (destination != null && leases.epoch() == epoch) {
-                    location = destination; newDocument = false; state.value = lockedState()
+                    candidate = destination; newDocument = false; state.value = lockedState().copy(notice = "Відкрийте копію майстер-паролем для перевірки. Попередню базу не замінено.")
                 }
             } catch (_: Exception) {
                 if (leases.epoch() == epoch) state.value = lockedState().copy(error = "Не вдалося зберегти копію. Оберіть інше місце; зашифроване відновлення збережено.")
@@ -133,9 +265,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlock(password: ByteArray) {
+        if (backgrounded) { password.fill(0); return }
         if (state.value.busy) { password.fill(0); return }
         if (leases.current() != 0L) { password.fill(0); return }
-        val source = location ?: run { password.fill(0); return }
+        val source = candidate ?: location ?: run { password.fill(0); return }
+        val creating = newDocument
         val epoch = leases.beginPassword(password)
         state.value = state.value.copy(busy = true, error = null)
         viewModelScope.launch {
@@ -144,7 +278,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 val next = withContext(Dispatchers.IO) {
                     operation.withLock {
                         if (leases.epoch() != epoch) return@withLock null
-                        val creating = newDocument
                         val encrypted = if (!creating) files.open(source) else null
                         if (leases.epoch() != epoch) return@withLock null
                         opened = if (encrypted != null) NativeBridge.unlock(encrypted, password) else NativeBridge.create(password)
@@ -152,8 +285,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                             discardNative(opened); opened = 0; return@withLock null
                         }
                         if (creating) {
-                            persist(opened, source, create = true)
-                            newDocument = false
+                            persist(opened, source, epoch, create = true)
                         }
                         // Auxiliary key is reserved for later opt-in device-bound protection.
                         // Failure does not block portable master-password recovery.
@@ -162,7 +294,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (next != null && leases.epoch() == epoch) {
-                    state.value = next
+                    location = source; candidate = null; newDocument = false
+                    clearBackup()
+                    state.value = next.copy(canReturnToCurrent = false, hasBackupSnapshot = false, backupTime = null, notice = null)
                 } else if (opened != 0L) {
                     withContext(NonCancellable + Dispatchers.IO) { discardNative(opened) }
                 }
@@ -178,16 +312,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { NativeBridge.close(native) }
     }
 
-    private fun persist(current: Long, source: VaultLocation, create: Boolean = false) {
-        val encrypted = NativeBridge.save(current)
-        if (create) files.create(source, encrypted) else files.save(source, encrypted)
+    private fun persist(current: Long, source: VaultLocation, epoch: Long, create: Boolean = false) {
+        saver.persist(current, epoch, files, source, create)
     }
 
     private fun readSnapshot(current: Long, base: VaultUiState): VaultUiState {
         val json = JSONObject(NativeBridge.snapshot(current))
         val groups = json.getJSONArray("categories")
         val categories = (0 until groups.length()).associate { index ->
-            val group = groups.getJSONObject(index); group.getString("id") to group.getString("name")
+            val group = groups.getJSONObject(index)
+            val id = group.getString("id")
+            id to GroupView(id, group.getString("name"), group.optString("icon_id", "folder"))
         }
         val rows = json.getJSONArray("entries")
         val entries = (0 until rows.length()).map { index ->
@@ -195,12 +330,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             EntryView(row.getString("id"), row.getString("title"), row.getString("username"),
                 row.getString("url"), row.getString("notes"),
                 if (row.isNull("category")) null else row.getString("category"),
-                row.getLong("created_at"), row.getLong("modified_at"))
+                row.getLong("created_at"), row.getLong("modified_at"), row.optString("icon_id", "key"))
         }
         return base.copy(entries = entries, categories = categories, busy = false, error = null)
     }
 
     private fun mutate(cleanup: () -> Unit = {}, action: (Long) -> Unit) {
+        if (backgrounded) { cleanup(); return }
         if (state.value.busy) { cleanup(); return }
         val current = leases.current()
         if (current <= 0) { cleanup(); return }
@@ -209,6 +345,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         var pendingAction: ((Long) -> Unit)? = action
         val epoch = leases.epoch()
         hideSecret()
+        entryCopy.clear()
+        closeGenerator()
         state.value = state.value.copy(busy = true, error = null)
         viewModelScope.launch {
             try {
@@ -217,7 +355,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         if (leases.epoch() != epoch || leases.current() != current) return@withLock null
                         pendingAction?.invoke(current)
                         pendingAction = null
-                        persist(current, source)
+                        persist(current, source, epoch)
                         readSnapshot(current, state.value.copy(screen = Screen.Entries, selected = null))
                     }
                 }
@@ -232,10 +370,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveEntry(existing: EntryView?, title: String, username: String, password: ByteArray, url: String, notes: String, categoryName: String) {
+    fun saveEntry(existing: EntryView?, title: String, username: String, password: ByteArray, url: String, notes: String, categoryId: String?, iconId: String = existing?.iconId ?: "key") {
+        if (backgrounded) { password.fill(0); return }
         if (title.isBlank() || (existing == null && password.isEmpty())) {
             password.fill(0)
-            state.value = state.value.copy(error = "Укажите название и пароль.")
+            state.value = state.value.copy(error = "Вкажіть назву й пароль.")
             return
         }
         if (state.value.busy || leases.current() <= 0) { password.fill(0); return }
@@ -244,12 +383,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             var actual = password
             try {
                 if (password.isEmpty() && existing != null) actual = NativeBridge.reveal(current, existing.id)
-                val category = if (categoryName.isBlank()) JSONObject.NULL else NativeBridge.addCategory(current, categoryName)
+                val category = categoryId ?: JSONObject.NULL
                 val now = System.currentTimeMillis() / 1000
                 val entry = JSONObject().put("id", existing?.id ?: UUID.randomUUID().toString())
                     .put("title", title.trim()).put("username", username)
                     .put("password", actual.toString(Charsets.UTF_8)).put("url", url).put("notes", notes)
-                    .put("category", category).put("created_at", existing?.createdAt ?: now).put("modified_at", now)
+                    .put("category", category).put("icon_id", iconId).put("created_at", existing?.createdAt ?: now).put("modified_at", now)
                 NativeBridge.upsert(current, entry.toString())
             } finally { actual.fill(0); password.fill(0) }
         }
@@ -257,14 +396,176 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteEntry(id: String) = mutate { NativeBridge.remove(it, id) }
 
+    fun saveGroup(id: String?, name: String, iconId: String) {
+        if (backgrounded || leases.current() <= 0 || state.value.busy || state.value.readOnly || state.value.screen != Screen.GroupEdit) return
+        if (name.isBlank() || name.trim().toByteArray(Charsets.UTF_8).size > 512) {
+            state.value = state.value.copy(error = "Вкажіть назву групи до 512 байтів.")
+            return
+        }
+        val json = JSONObject().put("id", id ?: UUID.randomUUID().toString())
+            .put("name", name.trim()).put("icon_id", iconId).toString()
+        mutate { NativeBridge.upsertCategory(it, json) }
+    }
+
+    fun openEntries(filter: EntryFilter) {
+        if (backgrounded || leases.current() <= 0 || state.value.busy) return
+        if (filter is EntryFilter.Group && filter.id !in state.value.categories) return
+        navigate(Screen.Entries)
+        state.value = state.value.copy(entryFilter = filter, editingGroup = null)
+    }
+
+    fun editGroup(id: String? = null) {
+        if (backgrounded || leases.current() <= 0 || state.value.busy || state.value.readOnly || (id != null && id !in state.value.categories)) return
+        navigate(Screen.GroupEdit)
+        if (state.value.screen == Screen.GroupEdit) state.value = state.value.copy(editingGroup = id)
+    }
+
     fun navigate(screen: Screen, selected: String? = null) {
-        if (leases.current() <= 0 || state.value.busy) return
-        if (screen == Screen.Edit && state.value.readOnly) return
+        if (backgrounded || leases.current() <= 0 || state.value.busy) return
+        if ((screen == Screen.Edit || screen == Screen.GroupEdit) && state.value.readOnly) return
         hideSecret()
+        entryCopy.clear()
+        closeGenerator()
         state.value = state.value.copy(screen = screen, selected = selected, error = null)
     }
 
+    fun setForeground(active: Boolean) = clipboard.setForeground(clipboardOwner, active)
+    fun onClipboardFocus() = clipboard.retryExpired()
+
+    /** Enforce the deadline before composing or granting clipboard access. */
+    fun onForeground(owner: Any) {
+        autoLock.foreground()
+        autoLockJob?.cancel(); autoLockJob = null
+        lifecycleOwners.set(owner, true)
+        backgrounded = false
+        setForeground(true)
+    }
+
+    fun onBackground(owner: Any, immediately: Boolean = false) {
+        lifecycleOwners.set(owner, false)
+        if (lifecycleOwners.isActive()) return
+        if (backgrounded && !immediately) return
+        backgrounded = true
+        setForeground(false)
+        // In-flight unlock/save cannot retain a session safely across a provider boundary.
+        if (immediately || leases.current() <= 0 || state.value.busy) { lock(); return }
+        hideSecret()
+        entryCopy.clear()
+        closeGenerator()
+        leases.invalidatePending()
+        if (state.value.screen == Screen.Edit || state.value.screen == Screen.GroupEdit) {
+            state.value = state.value.copy(screen = Screen.Entries, selected = null, editingGroup = null)
+        }
+        autoLock.background(state.value.autoLockSeconds)
+    }
+
+    fun setAutoLockSeconds(seconds: Int) {
+        if (backgrounded || seconds !in 0..AutoLockSettings.MAX_SECONDS) return
+        preferences.edit().putInt("auto-lock-seconds", seconds).apply()
+        state.value = state.value.copy(autoLockSeconds = seconds)
+    }
+
+    private fun copyPasswordBytes(bytes: ByteArray) {
+        if (clipboard.copy(bytes)) {
+            Toast.makeText(getApplication(), "Пароль скопійовано", Toast.LENGTH_SHORT).show()
+        } else {
+            val error = "Не вдалося скопіювати пароль. Поверніться до застосунку й спробуйте ще раз."
+            state.value = if (state.value.generatorOpen) state.value.copy(generatorError = error)
+                else state.value.copy(error = error)
+        }
+    }
+
+    fun copyEntryPassword(id: String) {
+        if (backgrounded) return
+        val current = leases.current()
+        if (current <= 0 || state.value.busy || state.value.screen != Screen.Detail || state.value.selected != id) return
+        val epoch = leases.epoch()
+        val request = entryCopy.begin()
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    operation.withLock {
+                        if (leases.epoch() == epoch && entryCopy.isCurrent(request)) {
+                            entryCopy.complete(request, passwordNative.reveal(current, id))
+                        }
+                    }
+                }
+                // Runs on Main without suspension between validation and clipboard write.
+                if (leases.epoch() == epoch && leases.current() == current && state.value.screen == Screen.Detail && state.value.selected == id) {
+                    entryCopy.consume(request) { copyPasswordBytes(it.copyOf()) }
+                }
+            } catch (_: Exception) {
+                if (leases.epoch() == epoch && entryCopy.isCurrent(request)) {
+                    state.value = state.value.copy(error = "Не вдалося скопіювати пароль.")
+                }
+            } finally { entryCopy.discard(request) }
+        }
+    }
+
+    fun openGenerator() {
+        if (backgrounded) return
+        if (leases.current() <= 0 || state.value.busy || state.value.readOnly || state.value.screen != Screen.Edit) return
+        closeGenerator()
+        state.value = state.value.copy(generatorOpen = true)
+    }
+
+    fun closeGenerator() {
+        generator.clear()
+        state.value = state.value.copy(generatorOpen = false, generatorBusy = false, generated = null, generatorError = null)
+    }
+
+    fun setGeneratorOptions(options: GeneratorOptions) {
+        if (backgrounded) return
+        if (!state.value.generatorOpen) return
+        generator.clear()
+        state.value = state.value.copy(generatorOptions = options, generated = null, generatorBusy = false, generatorError = null)
+    }
+
+    fun generatePassword() {
+        if (backgrounded) return
+        if (leases.current() <= 0 || !state.value.generatorOpen || state.value.generatorBusy) return
+        val options = state.value.generatorOptions
+        val error = options.validationError()
+        if (error != null) { state.value = state.value.copy(generatorError = error); return }
+        val epoch = leases.epoch()
+        val request = generator.begin()
+        generatorRequest = request
+        state.value = state.value.copy(generatorBusy = true, generated = null, generatorError = null)
+        viewModelScope.launch {
+            var retained = false
+            try {
+                withContext(Dispatchers.IO) {
+                    if (leases.epoch() == epoch && generator.isCurrent(request)) {
+                        generator.complete(request, passwordNative.generate(options.length, options.types))
+                    }
+                }
+                if (leases.epoch() == epoch && state.value.generatorOpen) {
+                    retained = generator.read(request) { bytes ->
+                        state.value = state.value.copy(generated = bytes, generatorBusy = false)
+                    }
+                }
+            } catch (_: Exception) {
+                if (leases.epoch() == epoch && generator.isCurrent(request) && state.value.generatorOpen) {
+                    state.value = state.value.copy(generatorBusy = false, generatorError = "Не вдалося згенерувати пароль. Спробуйте ще раз.")
+                }
+            } finally { if (!retained) generator.discard(request) }
+        }
+    }
+
+    fun copyGeneratedPassword() {
+        if (backgrounded) return
+        if (leases.current() <= 0 || !state.value.generatorOpen || state.value.generatorBusy) return
+        generator.read(generatorRequest) { copyPasswordBytes(it.copyOf()) }
+    }
+
+    fun useGeneratedPassword(onUse: (ByteArray) -> Unit) {
+        if (backgrounded) return
+        if (leases.current() <= 0 || !state.value.generatorOpen || state.value.generatorBusy) return
+        if (generator.consume(generatorRequest, onUse)) closeGenerator()
+    }
+
     fun reveal(id: String) {
+        if (backgrounded) return
         hideSecret()
         val current = leases.current()
         val epoch = leases.epoch()
@@ -296,13 +597,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTheme(dark: Boolean?) {
+        if (backgrounded) return
         preferences.edit().putString("theme", when (dark) { true -> "dark"; false -> "light"; null -> "system" }).apply()
         state.value = state.value.copy(darkTheme = dark)
     }
 
     fun lock() {
+        autoLock.cancel()
+        autoLockJob?.cancel(); autoLockJob = null
         revealGeneration.incrementAndGet()
         state.value.revealed?.fill(0)
+        entryCopy.clear()
+        generator.clear()
         val current = leases.lock()
         state.value = lockedState()
         if (current > 0) cleanupScope.launch {
@@ -311,12 +617,22 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshLockedState() {
-        if (leases.current() <= 0 && !state.value.busy) state.value = lockedState()
+        if (leases.current() <= 0 && !state.value.busy) state.value = lockedState().copy(
+            screen = state.value.screen, error = state.value.error, notice = state.value.notice,
+            canReturnToCurrent = state.value.canReturnToCurrent,
+        )
     }
 
     override fun onCleared() {
+        clearBackup()
+        backgrounded = true
+        autoLock.cancel()
+        autoLockJob?.cancel(); autoLockJob = null
         revealGeneration.incrementAndGet()
         state.value.revealed?.fill(0)
+        entryCopy.clear()
+        generator.clear()
+        clipboard.setForeground(clipboardOwner, false)
         val current = leases.lock()
         if (current > 0) cleanupScope.launch {
             runCatching { NativeBridge.close(current) }

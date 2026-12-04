@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Synthetic encrypted fixture only; this provider is packaged solely in the test APK. -->
+        <provider android:name="org.pqvault.app.ReadOnlyFixtureProvider"
+            android:authorities="org.pqvault.app.test.readonly"
+            android:exported="true" android:grantUriPermissions="true" />
+        <provider android:name="org.pqvault.app.BackupFixtureProvider"
+            android:authorities="org.pqvault.app.test.backup"
+            android:exported="true" android:grantUriPermissions="true" />
+    </application>
+</manifest>

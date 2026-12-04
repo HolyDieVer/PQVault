@@ -15,8 +15,8 @@ android {
         applicationId = "org.pqvault.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-prototype"
+        versionCode = 7
+        versionName = "0.6.0-prototype"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -27,13 +27,20 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // This prototype keeps the existing development signer so local updates retain app data.
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
     packaging { jniLibs.useLegacyPackaging = false }
 }
 
 tasks.withType<Test>().configureEach {
     jvmArgs("-Djava.library.path=${rootProject.projectDir.parentFile}/target/debug")
+    systemProperty("pqvault.projectRoot", rootProject.projectDir.parentFile.absolutePath)
 }
 
 dependencies {

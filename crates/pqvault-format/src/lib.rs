@@ -112,42 +112,60 @@ fn read_u32(file: &[u8], offset: usize) -> Result<u32, FormatError> {
 }
 
 pub fn seal(vault: &Vault, password: &[u8], params: KdfParams) -> Result<Vec<u8>, FormatError> {
-    validate_password(password)?;
-    params.validate()?;
-    let dek = SecretKey::random()?;
-    seal_with_dek(vault, password, params, &dek)
+    VaultKey::new(password, params)?.seal(vault)
 }
 
-fn seal_with_dek(
-    vault: &Vault,
-    password: &[u8],
+/// Password-equivalent working key, never serialized or cloned. Dropping it wipes the KEK.
+/// Retaining its salt/KDF context allows v1 saves without retaining the master password.
+pub struct VaultKey {
+    kek: SecretKey,
+    salt: [u8; 16],
     params: KdfParams,
-    dek: &SecretKey,
-) -> Result<Vec<u8>, FormatError> {
+}
+
+impl VaultKey {
+    pub fn new(password: &[u8], params: KdfParams) -> Result<Self, FormatError> {
+        validate_password(password)?;
+        params.validate()?;
+        let salt = random_bytes::<16>()?;
+        let kek = derive_key(password, &salt, params)?;
+        Ok(Self { kek, salt, params })
+    }
+
+    /// Fresh DEK and nonces; rebuild BOTH authenticated headers for the new payload length.
+    pub fn seal(&self, vault: &Vault) -> Result<Vec<u8>, FormatError> {
+        let dek = SecretKey::random()?;
+        seal_with_dek(vault, self, &dek)
+    }
+}
+
+fn seal_with_dek(vault: &Vault, key: &VaultKey, dek: &SecretKey) -> Result<Vec<u8>, FormatError> {
     vault.validate().map_err(|_| FormatError::InvalidModel)?;
     // Keep serialization bounded while writing, not only after allocating it.
     let mut plaintext = BoundedSecretWriter::new()?;
     serde_json::to_writer(&mut plaintext, vault).map_err(|_| FormatError::LimitExceeded)?;
-    let salt = random_bytes::<16>()?;
     let wrapping_nonce = random_bytes::<12>()?;
     let mut payload_nonce = random_bytes::<12>()?;
     while payload_nonce == wrapping_nonce {
         payload_nonce = random_bytes::<12>()?;
     }
-    let kek = derive_key(password, &salt, params)?;
     let mut header = Vec::with_capacity(HEADER_BYTES);
     header.extend_from_slice(MAGIC);
     for id in [FORMAT_VERSION, 1, 1, 1, 0, 0] {
         header.extend_from_slice(&id.to_le_bytes());
     }
-    for cost in [params.memory_kib, params.iterations, params.parallelism] {
+    for cost in [
+        key.params.memory_kib,
+        key.params.iterations,
+        key.params.parallelism,
+    ] {
         header.extend_from_slice(&cost.to_le_bytes());
     }
-    header.extend_from_slice(&salt);
+    header.extend_from_slice(&key.salt);
     header.extend_from_slice(&wrapping_nonce);
     header.extend_from_slice(&payload_nonce);
     header.extend_from_slice(&((plaintext.0.len() + 16) as u64).to_le_bytes());
-    let wrapped = encrypt(&kek, &wrapping_nonce, &header, dek.as_bytes())?;
+    let wrapped = encrypt(&key.kek, &wrapping_nonce, &header, dek.as_bytes())?;
     header.extend_from_slice(&wrapped);
     let ciphertext = encrypt(dek, &payload_nonce, &header, &plaintext.0)?;
     header.extend_from_slice(&ciphertext);
@@ -155,10 +173,18 @@ fn seal_with_dek(
 }
 
 pub fn open(file: &[u8], password: &[u8]) -> Result<Vault, FormatError> {
-    open_with_dek(file, password).map(|(vault, _)| vault)
+    open_with_keys(file, password).map(|(vault, _, _)| vault)
 }
 
-fn open_with_dek(file: &[u8], password: &[u8]) -> Result<(Vault, SecretKey), FormatError> {
+/// Releases the working key only after header, payload and model validation succeed.
+pub fn open_session(file: &[u8], password: &[u8]) -> Result<(Vault, VaultKey), FormatError> {
+    open_with_keys(file, password).map(|(vault, _, key)| (vault, key))
+}
+
+fn open_with_keys(
+    file: &[u8],
+    password: &[u8],
+) -> Result<(Vault, SecretKey, VaultKey), FormatError> {
     validate_password(password)?;
     let header = inspect_header(file)?;
     let kek = derive_key(password, &header.salt, header.params)?;
@@ -182,7 +208,15 @@ fn open_with_dek(file: &[u8], password: &[u8]) -> Result<(Vault, SecretKey), For
     )?;
     let vault: Vault = serde_json::from_slice(&plaintext).map_err(|_| FormatError::InvalidModel)?;
     vault.validate().map_err(|_| FormatError::InvalidModel)?;
-    Ok((vault, dek))
+    Ok((
+        vault,
+        dek,
+        VaultKey {
+            kek,
+            salt: header.salt,
+            params: header.params,
+        },
+    ))
 }
 
 /// Returns a new file; the caller must keep a backup and perform an atomic replacement.
@@ -194,8 +228,9 @@ pub fn change_password(
 ) -> Result<Vec<u8>, FormatError> {
     validate_password(new_password)?;
     let header = inspect_header(file)?;
-    let (vault, dek) = open_with_dek(file, old_password)?;
-    seal_with_dek(&vault, new_password, header.params, &dek)
+    let (vault, dek, _) = open_with_keys(file, old_password)?;
+    let key = VaultKey::new(new_password, header.params)?;
+    seal_with_dek(&vault, &key, &dek)
 }
 
 struct BoundedSecretWriter(Zeroizing<Vec<u8>>);

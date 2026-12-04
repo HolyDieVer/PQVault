@@ -62,13 +62,37 @@ Untrusted header inspection is not authentication.
 
 `change_password` authenticates the old file and retains its DEK. A fresh salt
 and two fresh nonces rewrap the DEK and reencrypt the body because its AAD changes.
-The caller receives a new complete file; the source is untouched. JNI normal
-saves currently reseal the whole model with fresh DEK/salt/nonces.
+The caller receives a new complete file; the source is untouched. JNI normal saves in Android0.6.0 use the working-key lifecycle described below.
 
 Future algorithm migrations must write a separate destination, keep a backup,
 validate every retained record and new crypto configuration, and require explicit
 user confirmation. No migration implementation exists; unknown IDs fail closed.
 An authentic old file can still be replayed: monotonic rollback detection is absent.
+
+## Сессия без постоянного мастер-пароля — 0.6.0
+
+`open_session` возвращает модель и непрозрачный `VaultKey` только после полной
+аутентификации заголовка, тела и проверки модели. `VaultKey` хранит KEK32
+(SecretKey/Zeroizing), исходную salt16 и исходные допустимые KDF-параметры.
+Пароль не сохраняется в Session, KEK не сериализуется/не клонируется/не логируется.
+При создании KEK выводится один раз из пароля и новой соли; значения по умолчанию
+не меняются. При открытии сохраняются параметры старого файла, без автоматической
+смены KDF или перезаписи исходника.
+
+Каждый session save генерирует новый DEK32 и новые wrapping/body nonce12,
+строит header0–79 с актуальной payload length, шифрует новый DEK под KEK,
+затем тело под DEK с AAD0–127. Соль/KEK при session save остаются прежними.
+DEK/JSON нужны временно и zeroizing; постоянные данные сессии — модель и KEK.
+Только DEK или прежний wrapped DEK были бы недостаточны: v1 wrapping AAD включает
+меняющуюся длину и body nonce. Независимый `seal` и `change_password` сохраняют
+свежую соль; `change_password` сохраняет исходный DEK по прежнему контракту.
+
+Wire format остаётся **v1**, KEM0/signature0; читатель0.5.1 с той же моделью может открыть новые
+файлы. Миграция не требуется. Утечка KEK даёт доступ к файлам под этим контекстом;
+удаление пароля не защищает открытую память от root/OS. Nonce случайные96бит,
+уникальность вероятностная; режим не предназначен для неограниченного числа
+обёрток под одним KEK. Очистка памяти best-effort, в том числе для временных
+парольных Strings/IME и копий библиотек. См. LOCAL_BACKUP_AND_KEYS.md.
 
 ## Recipient key exchange
 
@@ -130,3 +154,5 @@ current publication status and library audit. It is not the naïve XOR of secret
 and not an ad-hoc concatenation passed into a KDF. Hybrid operations return
 Unsupported until a reviewed implementation and final standard are selected;
 no experimental construction protects user data here.
+
+Личные PQC-архивы одного владельца: [предложенная спецификация](PERSONAL_PQC_BACKUP_SPEC.md), пока без реализации.

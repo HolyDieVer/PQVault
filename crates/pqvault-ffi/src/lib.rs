@@ -11,10 +11,10 @@ use std::{
 use jni::{
     JNIEnv,
     objects::{JByteArray, JObject, JString},
-    sys::{jbyteArray, jlong, jstring},
+    sys::{jbyteArray, jint, jlong, jstring},
 };
 use pqvault_core::{Category, Entry, Vault};
-use pqvault_format::{KdfParams, open, seal};
+use pqvault_format::{KdfParams, VaultKey, open_session};
 use pqvault_pqc::{KemPrivateKey, KemPublicKey, MlDsaSigningKey, MlDsaVerifyingKey};
 use rand::{RngCore, rngs::OsRng};
 use serde::Serialize;
@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 
 const MAX_PASSWORD: usize = 1024;
 const MAX_JSON: usize = 1_048_576;
+const MAX_CATEGORY_JSON: usize = 4096;
 const MAX_FILE: usize = 32 * 1024 * 1024;
 const MAX_SESSIONS: usize = 8;
 
@@ -42,7 +43,7 @@ pub enum Error {
 
 struct Session {
     vault: Vault,
-    password: Zeroizing<Vec<u8>>,
+    key: VaultKey,
 }
 
 #[derive(Default)]
@@ -58,6 +59,7 @@ struct Summary<'a> {
     url: &'a str,
     notes: &'a str,
     category: &'a Option<String>,
+    icon_id: &'a str,
     created_at: u64,
     modified_at: u64,
 }
@@ -86,10 +88,10 @@ impl SessionStore {
             return Err(Error::Limit);
         }
         let vault = sharing::import(bytes, recipient, sender, context)?;
-        self.insert(vault, password)
+        let key = VaultKey::new(password, KdfParams::default()).map_err(|_| Error::Crypto)?;
+        self.insert(vault, key)
     }
-    fn insert(&mut self, vault: Vault, password: &[u8]) -> Result<i64, Error> {
-        validate_password(password)?;
+    fn insert(&mut self, vault: Vault, key: VaultKey) -> Result<i64, Error> {
         if self.sessions.len() >= MAX_SESSIONS {
             return Err(Error::Limit);
         }
@@ -100,13 +102,7 @@ impl SessionStore {
                 .map_err(|_| Error::Internal)?;
             let handle = i64::from_le_bytes(bytes) & i64::MAX;
             if handle > 0 && !self.sessions.contains_key(&handle) {
-                self.sessions.insert(
-                    handle,
-                    Session {
-                        vault,
-                        password: Zeroizing::new(password.to_vec()),
-                    },
-                );
+                self.sessions.insert(handle, Session { vault, key });
                 return Ok(handle);
             }
         }
@@ -114,7 +110,12 @@ impl SessionStore {
     }
 
     pub fn create(&mut self, password: &[u8]) -> Result<i64, Error> {
-        self.insert(Vault::default(), password)
+        validate_password(password)?;
+        if self.sessions.len() >= MAX_SESSIONS {
+            return Err(Error::Limit);
+        }
+        let key = VaultKey::new(password, KdfParams::default()).map_err(|_| Error::Crypto)?;
+        self.insert(Vault::default(), key)
     }
 
     pub fn unlock(&mut self, bytes: &[u8], password: &[u8]) -> Result<i64, Error> {
@@ -125,8 +126,8 @@ impl SessionStore {
         if self.sessions.len() >= MAX_SESSIONS {
             return Err(Error::Limit);
         }
-        let vault = open(bytes, password).map_err(|_| Error::Crypto)?;
-        self.insert(vault, password)
+        let (vault, key) = open_session(bytes, password).map_err(|_| Error::Crypto)?;
+        self.insert(vault, key)
     }
 
     fn session(&self, handle: i64) -> Result<&Session, Error> {
@@ -149,6 +150,7 @@ impl SessionStore {
                 url: &e.url,
                 notes: &e.notes,
                 category: &e.category,
+                icon_id: &e.icon_id,
                 created_at: e.created_at,
                 modified_at: e.modified_at,
             })
@@ -175,6 +177,17 @@ impl SessionStore {
             .upsert(entry)
             .map_err(|_| Error::InvalidInput)?;
         Ok(())
+    }
+
+    pub fn upsert_category(&mut self, handle: i64, json: &str) -> Result<(), Error> {
+        if json.len() > MAX_CATEGORY_JSON {
+            return Err(Error::Limit);
+        }
+        let category: Category = serde_json::from_str(json).map_err(|_| Error::InvalidInput)?;
+        self.session_mut(handle)?
+            .vault
+            .upsert_category(category)
+            .map_err(|_| Error::InvalidInput)
     }
 
     pub fn remove(&mut self, handle: i64, id: &str) -> Result<(), Error> {
@@ -204,6 +217,7 @@ impl SessionStore {
             .add_category(Category {
                 id: id.clone(),
                 name: name.to_owned(),
+                icon_id: "folder".into(),
             })
             .map_err(|_| Error::InvalidInput)?;
         Ok(id)
@@ -211,7 +225,7 @@ impl SessionStore {
 
     pub fn save(&self, handle: i64) -> Result<Vec<u8>, Error> {
         let session = self.session(handle)?;
-        seal(&session.vault, &session.password, KdfParams::default()).map_err(|_| Error::Crypto)
+        session.key.seal(&session.vault).map_err(|_| Error::Crypto)
     }
 
     pub fn close(&mut self, handle: i64) -> Result<(), Error> {
@@ -361,6 +375,19 @@ pub extern "system" fn Java_org_pqvault_app_NativeBridge_upsert(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_upsertCategory(
+    mut env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    handle: jlong,
+    json: JString<'_>,
+) {
+    boundary(&mut env, |env| {
+        let json = read_string(env, &json, MAX_CATEGORY_JSON)?;
+        with_store(|s| s.upsert_category(handle, &json))
+    });
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_pqvault_app_NativeBridge_remove(
     mut env: JNIEnv<'_>,
     _object: JObject<'_>,
@@ -371,6 +398,30 @@ pub extern "system" fn Java_org_pqvault_app_NativeBridge_remove(
         let id = read_string(env, &id, 256)?;
         with_store(|s| s.remove(handle, &id))
     });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_generatePassword(
+    mut env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    length: jint,
+    types: jint,
+) -> jbyteArray {
+    boundary(&mut env, |env| {
+        let length = usize::try_from(length).map_err(|_| Error::InvalidInput)?;
+        let types = u8::try_from(types).map_err(|_| Error::InvalidInput)?;
+        let bytes = pqvault_core::password::generate_password(length, types).map_err(|error| {
+            if matches!(error, pqvault_core::password::GenerationError::Randomness) {
+                Error::Internal
+            } else {
+                Error::InvalidInput
+            }
+        })?;
+        Ok(env
+            .byte_array_from_slice(&bytes)
+            .map_err(|_| Error::Internal)?
+            .into_raw())
+    })
 }
 
 #[unsafe(no_mangle)]

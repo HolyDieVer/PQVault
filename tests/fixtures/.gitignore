@@ -1,0 +1,3 @@
+# This encrypted fixture contains synthetic data and the test-only master key
+# is documented beside it. Keep other .pqv files ignored.
+!legacy-icons-0.3.pqv
