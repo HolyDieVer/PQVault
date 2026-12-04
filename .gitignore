@@ -1,0 +1,15 @@
+/target/
+/.superpowers/
+/.codegraph/*.db*
+/.codegraph/*.lock
+/.codegraph/logs/
+/.tools/
+/.artifacts/
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+/android/**/build/
+*.p qvault
+*.pqv
+*.jks
+*.keystore

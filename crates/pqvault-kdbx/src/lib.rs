@@ -1,0 +1,1 @@
+//! PQVault kdbx component.
