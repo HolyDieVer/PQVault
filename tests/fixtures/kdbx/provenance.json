@@ -1,0 +1,30 @@
+[
+  {
+    "file": "test_db_with_password.kdbx",
+    "url": "https://raw.githubusercontent.com/sseemayer/keepass-rs/27f250c306a1487430ed7d1829f0253fa31de378/tests/resources/test_db_with_password.kdbx",
+    "sha256": "0909889e838988f57bea9ed33ecf244c1fb40c6efb2ba2224592659c749b884a",
+    "upstream_commit": "27f250c306a1487430ed7d1829f0253fa31de378",
+    "password": "demopass (public synthetic upstream test data)"
+  },
+  {
+    "file": "test_db_kdbx3_with_attachments.kdbx",
+    "url": "https://raw.githubusercontent.com/sseemayer/keepass-rs/27f250c306a1487430ed7d1829f0253fa31de378/tests/resources/test_db_kdbx3_with_attachments.kdbx",
+    "sha256": "014421cf9f49a951670b70f03002c279c85567a1a4fcc201cc387eb4b8c1d57c",
+    "upstream_commit": "27f250c306a1487430ed7d1829f0253fa31de378",
+    "password": "demopass (public synthetic upstream test data)"
+  },
+  {
+    "file": "test_db_kdbx4_with_password_argon2id.kdbx",
+    "url": "https://raw.githubusercontent.com/sseemayer/keepass-rs/27f250c306a1487430ed7d1829f0253fa31de378/tests/resources/test_db_kdbx4_with_password_argon2id.kdbx",
+    "sha256": "1b40d7ac45bcba6051cd7380b2eace7de5e55be400b84e76123f6d36bc69fdb8",
+    "upstream_commit": "27f250c306a1487430ed7d1829f0253fa31de378",
+    "password": "demopass (public synthetic upstream test data)"
+  },
+  {
+    "file": "test_db_kdbx41_features.kdbx",
+    "url": "https://raw.githubusercontent.com/sseemayer/keepass-rs/27f250c306a1487430ed7d1829f0253fa31de378/tests/resources/test_db_kdbx41_features.kdbx",
+    "sha256": "b3c9b3f3df36f71421e4075f038d1cf7d72f14fdbb5abf10a0a4b5308c93adb9",
+    "upstream_commit": "27f250c306a1487430ed7d1829f0253fa31de378",
+    "password": "demopass (public synthetic upstream test data)"
+  }
+]
