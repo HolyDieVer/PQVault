@@ -5,5 +5,20 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[dependencies]
+ml-kem.workspace = true
+ml-dsa.workspace = true
+aes-gcm.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+# aes-gcm's zeroize feature alone does not erase its AES key schedule.
+aes = { version = "=0.8.4", features = ["zeroize"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

@@ -1,0 +1,112 @@
+{
+  "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+  "sources": [
+    {
+      "path": "ML-KEM-keyGen-FIPS203",
+      "file": "prompt.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-KEM-keyGen-FIPS203/prompt.json",
+      "sha256": "41fba17a98bd1f1964b0aadc5ea0c719a25c2a147a953a8671e55a5008363fec",
+      "bytes": 16066
+    },
+    {
+      "path": "ML-KEM-keyGen-FIPS203",
+      "file": "expectedResults.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-KEM-keyGen-FIPS203/expectedResults.json",
+      "sha256": "f88e02c023e01202529f4701fcfd81426ba6a074c0d2a64df044fbadf01e170f",
+      "bytes": 544032
+    },
+    {
+      "path": "ML-KEM-encapDecap-FIPS203",
+      "file": "prompt.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-KEM-encapDecap-FIPS203/prompt.json",
+      "sha256": "ace9bd00814c71c9b1043438533c28c81f57b880d795ff1ab0d0b5a5edc2f29d",
+      "bytes": 624189
+    },
+    {
+      "path": "ML-KEM-encapDecap-FIPS203",
+      "file": "expectedResults.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-KEM-encapDecap-FIPS203/expectedResults.json",
+      "sha256": "47709884b4d8b462f5fa7de8b5f88a06b9a774e223c55f32c004351c65fcf122",
+      "bytes": 190940
+    },
+    {
+      "path": "ML-DSA-keyGen-FIPS204",
+      "file": "prompt.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-keyGen-FIPS204/prompt.json",
+      "sha256": "e452891e6849605ece0dedaf0d4cd216cda283abd950d7503921e7b46a3f7953",
+      "bytes": 10062
+    },
+    {
+      "path": "ML-DSA-keyGen-FIPS204",
+      "file": "expectedResults.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-keyGen-FIPS204/expectedResults.json",
+      "sha256": "2de20e48f07d0e3895b84197917f564504670f17c368a36eae1eed4bc20dbf85",
+      "bytes": 873632
+    },
+    {
+      "path": "ML-DSA-sigGen-FIPS204",
+      "file": "prompt.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigGen-FIPS204/prompt.json",
+      "sha256": "ac916a58f4db15d30684686deaec4426b8d713932f0389ff2728e93abd7f62d6",
+      "bytes": 5032196
+    },
+    {
+      "path": "ML-DSA-sigGen-FIPS204",
+      "file": "expectedResults.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigGen-FIPS204/expectedResults.json",
+      "sha256": "17bf0355c6e30c58bf2947d01c1018c0290cb675faf1801a480ab2887e435261",
+      "bytes": 2511972
+    },
+    {
+      "path": "ML-DSA-sigVer-FIPS204",
+      "file": "prompt.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigVer-FIPS204/prompt.json",
+      "sha256": "c079f98addbde09bb8a577fa37683fa592a32e82ea116f1de21c91eda8c8c9bb",
+      "bytes": 3233913
+    },
+    {
+      "path": "ML-DSA-sigVer-FIPS204",
+      "file": "expectedResults.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigVer-FIPS204/expectedResults.json",
+      "sha256": "09404115e6ae01df4d7da39d26923f5e7d0f4f4aa8337968e06151ec322e4013",
+      "bytes": 13956
+    }
+  ],
+  "fixtures": [
+    {
+      "file": "nist_ml_kem_768_keygen.json",
+      "sha256": "f849015002a9e5f51a503c0e1819729befc5a9370d15d49b73248552bb717c50",
+      "test_count": 25,
+      "selection": "ML-KEM-768 all groups",
+      "input_source": "ML-KEM-keyGen-FIPS203"
+    },
+    {
+      "file": "nist_ml_kem_768_encapdecap.json",
+      "sha256": "17b419ec98ec29ffe413ec65b6b72ccaaf19b3492b897401b7748944e53328b2",
+      "test_count": 55,
+      "selection": "ML-KEM-768 all groups",
+      "input_source": "ML-KEM-encapDecap-FIPS203"
+    },
+    {
+      "file": "nist_ml_dsa_65_keygen.json",
+      "sha256": "1def51683006c2148d7cbe4ee2266a09ace144c7f254cd2edb8e12bd3c9940ba",
+      "test_count": 25,
+      "selection": "ML-DSA-65 all groups",
+      "input_source": "ML-DSA-keyGen-FIPS204"
+    },
+    {
+      "file": "nist_ml_dsa_65_siggen.json",
+      "sha256": "9950bc23f75260af9c7e06aa0b00308cb3f8344633ffa17dbe6da0fcadeccf46",
+      "test_count": 15,
+      "selection": "ML-DSA-65 tgId=3",
+      "input_source": "ML-DSA-sigGen-FIPS204"
+    },
+    {
+      "file": "nist_ml_dsa_65_sigver.json",
+      "sha256": "eb68a6c2e0cee1c4392ff4a98b1ddd3b06dc0c43be8bd1446196f190e9ead1d8",
+      "test_count": 15,
+      "selection": "ML-DSA-65 tgId=3",
+      "input_source": "ML-DSA-sigVer-FIPS204"
+    }
+  ]
+}
