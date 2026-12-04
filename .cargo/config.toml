@@ -1,0 +1,5 @@
+[http]
+multiplexing = false
+
+[build]
+jobs = 2

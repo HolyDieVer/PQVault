@@ -1,0 +1,109 @@
+# Cryptographic specification — prototype v1
+
+No production or audit claim. Algorithm implementations follow published
+standards; the application's file and transfer protocols require independent review.
+No automatic fallback, self-designed cipher or experimental hybrid combiner.
+
+## Local protection
+
+1. Generate independent random salt16, DEK32 and two distinct nonce12 values
+   through fallible OS entropy.
+2. Argon2id v0x13 derives KEK32 from the nonempty master-password byte sequence.
+   Defaults: 65536 KiB, 3 iterations, 1 lane. Parameters are authenticated in
+   the file and validated before allocation. Parser ranges: 8192–131072 KiB,
+   1–10 iterations, 1–4 lanes. Lower accepted values are compatibility limits,
+   not the recommendation for new user vaults.
+3. AES-256-GCM encrypts the DEK under KEK with the wrapping nonce and base-header
+   AAD, producing32 ciphertext bytes +16 tag bytes.
+4. AES-256-GCM encrypts the serialized vault under DEK with the body nonce and
+   the entire header (including wrapped DEK) as AAD. Authentication completes
+   before JSON is parsed. Master bytes are not Unicode-normalized silently.
+
+```text
+Master password → Argon2id → KEK → decrypt wrapped DEK
+                                        ↓
+                                  AES-256-GCM → Vault
+```
+
+Secret keys, decrypted JSON, Argon2 work memory and model Strings use Zeroize
+where supported. Plaintext serialization reserves its bounded capacity to avoid
+Vec reallocations freeing earlier plaintext copies. These measures are best-effort;
+THREAT_MODEL.md lists unavoidable copies and dependency scratch limitations.
+
+## Local wire format
+
+Little-endian fields, exactly one ciphertext body, no trailing bytes:
+
+| Offset | Bytes | Value |
+|---|---:|---|
+|0|8|ASCII `PQVAULT` followed by NUL|
+|8|2|format version1|
+|10|2|scheme1 (password-wrapped DEK)|
+|12|2|cipher1 (AES-256-GCM)|
+|14|2|KDF1 (Argon2id v19)|
+|16|2|KEM0 (absent in local scheme)|
+|18|2|signature0 (absent in local scheme)|
+|20|4|Argon2 memory KiB|
+|24|4|Argon2 iterations|
+|28|4|Argon2 parallelism|
+|32|16|salt|
+|48|12|wrapping nonce|
+|60|12|body nonce, different from wrapping nonce|
+|72|8|body ciphertext length, including GCM tag|
+|80|48|wrapped DEK and GCM tag|
+|128|variable|encrypted JSON and GCM tag|
+
+Wrapping AAD=bytes0–79; body AAD=bytes0–127. Maximum plaintext16 MiB,
+maximum file16 MiB+144 bytes. Empty/truncated files, invalid IDs, impossible
+lengths, forbidden KDF costs and unknown algorithms/versions reject before KDF.
+Untrusted header inspection is not authentication.
+
+## Password changes and migration
+
+`change_password` authenticates the old file and retains its DEK. A fresh salt
+and two fresh nonces rewrap the DEK and reencrypt the body because its AAD changes.
+The caller receives a new complete file; the source is untouched. JNI normal
+saves currently reseal the whole model with fresh DEK/salt/nonces.
+
+Future algorithm migrations must write a separate destination, keep a backup,
+validate every retained record and new crypto configuration, and require explicit
+user confirmation. No migration implementation exists; unknown IDs fail closed.
+An authentic old file can still be replayed: monotonic rollback detection is absent.
+
+## Recipient key exchange
+
+The PQC component implements final FIPS 203 ML-KEM-768, not draft Kyber. It is
+used to encapsulate a shared secret for a recipient, then derive a32-byte wrapping
+key through HKDF-SHA-256 (RFC5869) with protocol domain separation and recipient/
+context binding. AES-256-GCM wraps a DEK; ciphertext, public metadata and a sender
+signature form the transfer envelope. ML-KEM alone does not authenticate senders.
+
+Sender authentication is final FIPS 204 ML-DSA-65 where available. Verification
+requires an externally trusted sender public key, never trust-on-first-use of a
+key embedded in an attacker-controlled envelope. Signature/AAD cover transfer
+metadata and encrypted key; malformed or modified input fails before releasing
+the DEK. Exact supported APIs, domain labels, key lengths and NIST vector
+provenance are specified in PQC_DEPENDENCIES.md and the source.
+
+ML-KEM's implicit rejection of a same-length invalid ciphertext intentionally
+returns a pseudorandom secret instead of a validity oracle. An envelope GCM tag
+or signature then fails, so that secret cannot release a protected DEK. Invalid
+lengths/public-key encodings must fail before library conversions.
+
+The bootstrap does not implement sender identity enrollment, revocation, replay
+tracking, network transport, sharing UI or persisted PQC identity recovery.
+PQC library functions and integration tests do not make those product workflows
+available automatically. Transfer contexts must be unique to their application
+purpose and bound to the expected recipient/vault; no forward-secrecy claim for
+static receiver keys. Keep key material out of logs.
+
+## Hybrid and alternative signatures
+
+SLH-DSA (FIPS205) has a separate reserved interface and is not implemented.
+Hybrid exchange must use independent ML-KEM and classical secrets with a vetted
+published combiner and its exact domain separation/test vectors. The intended
+candidate is the CFRG X-Wing construction (ML-KEM-768 + X25519), subject to its
+current publication status and library audit. It is not the naïve XOR of secrets
+and not an ad-hoc concatenation passed into a KDF. Hybrid operations return
+Unsupported until a reviewed implementation and final standard are selected;
+no experimental construction protects user data here.

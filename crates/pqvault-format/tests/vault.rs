@@ -1,4 +1,4 @@
-use pqvault_core::{Entry, Vault};
+use pqvault_core::{Category, Entry, Vault};
 use pqvault_format::{KdfParams, change_password, open, seal};
 
 fn params() -> KdfParams {
@@ -11,9 +11,18 @@ fn params() -> KdfParams {
 
 fn fixture() -> Vault {
     let mut vault = Vault::default();
+    let category_id = "33333333-3333-4333-8333-333333333333".to_owned();
     vault
-        .insert(Entry::new("Synthetic account", "fixture user", "fixture password").unwrap())
+        .add_category(Category {
+            id: category_id.clone(),
+            name: "Synthetic group".to_owned(),
+        })
         .unwrap();
+    let mut entry = Entry::new("Synthetic account", "fixture user", "fixture password").unwrap();
+    entry.url = "https://example.invalid/fixture".to_owned();
+    entry.notes = "Synthetic note with a newline\nand Unicode: тест".to_owned();
+    entry.category = Some(category_id);
+    vault.insert(entry).unwrap();
     vault
 }
 
