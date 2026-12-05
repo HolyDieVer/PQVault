@@ -1,6 +1,8 @@
 package org.pqvault.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,7 +29,7 @@ internal fun EntriesScreen(state: VaultUiState, vault: VaultViewModel) {
     var search by remember(state.entryFilter) { mutableStateOf("") }
     val filter = state.entryFilter
     val group = (filter as? EntryFilter.Group)?.let { state.categories[it.id] }
-    val entries = entriesFor(state.entries, filter, search)
+    val entries = remember(state.entries, filter, search) { entriesFor(state.entries, filter, search) }
     val counts = remember(state.entries) { state.entries.groupingBy { it.category }.eachCount() }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -50,16 +52,19 @@ internal fun EntriesScreen(state: VaultUiState, vault: VaultViewModel) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("vault-list"), contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (filter == EntryFilter.Groups) {
-                item { GroupRow("Без групи", "folder", counts[null] ?: 0, !state.busy) { vault.openEntries(EntryFilter.Ungrouped) } }
+                item(key = "ungrouped") { GroupRow("Без групи", "folder", counts[null] ?: 0, !state.busy,
+                    Modifier.animateItem(fadeInSpec = tween(160), fadeOutSpec = null)) { vault.openEntries(EntryFilter.Ungrouped) } }
                 val groups = state.categories.values.filter { it.name.contains(search, ignoreCase = true) }.sortedBy { it.name.lowercase() }
-                items(groups, key = { it.id }) { row ->
-                    GroupRow(row.name, row.iconId, counts[row.id] ?: 0, !state.busy) { vault.openEntries(EntryFilter.Group(row.id)) }
+                items(groups, key = { "group:${it.id}" }) { row ->
+                    GroupRow(row.name, row.iconId, counts[row.id] ?: 0, !state.busy,
+                        Modifier.animateItem(fadeInSpec = tween(160), fadeOutSpec = null)) { vault.openEntries(EntryFilter.Group(row.id)) }
                 }
                 if (groups.isEmpty()) item { Text(if (search.isBlank()) "Додайте групу або відкрийте записи." else "Груп не знайдено.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp)) }
             } else {
-                items(entries, key = { it.id }) { entry ->
-                    EntryRow(entry, if (filter == EntryFilter.All) state.categories[entry.category]?.name else null, !state.busy) {
+                items(entries, key = { "entry:${it.id}" }) { entry ->
+                    EntryRow(entry, if (filter == EntryFilter.All) state.categories[entry.category]?.name else null, !state.busy,
+                        Modifier.animateItem(fadeInSpec = tween(160), fadeOutSpec = null)) {
                         vault.navigate(Screen.Detail, entry.id)
                     }
                 }
@@ -71,10 +76,11 @@ internal fun EntriesScreen(state: VaultUiState, vault: VaultViewModel) {
 }
 
 @Composable
-private fun EntryRow(entry: EntryView, groupName: String?, enabled: Boolean, onClick: () -> Unit) {
-    Card(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+private fun EntryRow(entry: EntryView, groupName: String?, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Card(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth(), interactionSource = interaction,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.padding(12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.padding(12.dp).heightIn(min = 48.dp).pressMotion(interaction), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             VaultIcon(entry.iconId)
             Column(Modifier.weight(1f)) {
@@ -132,10 +138,11 @@ internal fun EntryActions(state: VaultUiState, vault: VaultViewModel) {
 }
 
 @Composable
-private fun GroupRow(name: String, iconId: String, count: Int, enabled: Boolean, onClick: () -> Unit) {
-    Card(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+private fun GroupRow(name: String, iconId: String, count: Int, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Card(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth(), interactionSource = interaction,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.padding(12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.padding(12.dp).heightIn(min = 48.dp).pressMotion(interaction), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             VaultIcon(iconId, group = true)
             Column(Modifier.weight(1f)) {

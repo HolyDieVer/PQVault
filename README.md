@@ -10,12 +10,14 @@ until an independent security audit.**
 
 ## Current version
 
-Android **0.6.2-prototype**, `versionCode=9`. Android 26+; arm64-v8a,
+Android **0.6.3-prototype**, `versionCode=10`. Android 26+; arm64-v8a,
 armeabi-v7a, x86 and x86_64 (universal and per-ABI APKs);
 compile/target SDK 35. Release builds use R8 and resource shrinking.
 
-Version 0.6.1 removes the duplicate restore buttons. A backup is opened through
-**Відкрити файл**, using the same verified file-opening path.
+Version 0.6.3 adds short, eased screen/list/dialog animations, press feedback,
+icon transitions and smooth theme changes. Locking and password masking remain
+immediate; Android's animation settings are respected.
+Backups still open through **Відкрити файл**, without duplicate restore buttons.
 
 The app supports:
 
@@ -104,7 +106,7 @@ plus `app-{arm64-v8a,armeabi-v7a,x86,x86_64}-release.apk` in the same directory.
 Debug universal output: `android/app/build/outputs/apk/debug/app-universal-debug.apk`.
 Published builds: [GitHub Releases](https://github.com/HolyDieVer/PQVault/releases).
 
-The 0.6.2 verification covers 67 Rust tests, actual host JVM/JNI smoke, and 48 unique
+The 0.6.3 verification covers 67 Rust tests, actual host JVM/JNI smoke, and 51 unique
 JVM scenarios for each debug/release classpath. Optimized APK checks cover 13 JNI
 signatures/exports on every ABI, the ViewModel factory constructor, 10 explicit
 byte-array wipe paths, offline icon notices, and rejection of 4 damaged DEX variants.
@@ -113,7 +115,7 @@ Native checks also reject 16 synthetic malformed ELF cases across the four ABIs.
 **Android instrumentation has only been compiled. It has not been executed on
 a device, and the optimized APK has not been run on a device.** JVM classfile
 and static DEX checks are not device execution or proof of physical erasure.
-See the [0.6.2 release report](docs/APK_0.6.2_VERIFICATION.md).
+See the [0.6.3 release report](docs/APK_0.6.3_VERIFICATION.md).
 
 ## Repository
 
@@ -140,7 +142,8 @@ SDK 35/NDK r27d; `argon2`0.5.3, `aes-gcm`0.10.3, `ml-kem`0.3.4,
 `keepass`0.18.5. Lockfiles and verification metadata are versioned.
 Bit-for-bit APK reproducibility is not claimed. Current prototype APKs use a
 development signer; private signing keys and local vaults are not published.
-The 0.6.2 release signer differs from the earlier phone-built 0.6.1 APK. Android
+The 0.6.3 release uses the same development signer as GitHub 0.6.2, allowing
+in-place updates from that build. It differs from the earlier phone-built 0.6.1 APK. Android
 cannot update between those certificates in place. Keep a verified external
 encrypted backup and its master password before switching builds; uninstalling
 deletes app-private vault/recovery data.
@@ -155,6 +158,7 @@ Some detailed specifications remain in Russian or English.
   [working-key design](docs/LOCAL_BACKUP_AND_KEYS.md).
 - [Auto-lock](docs/AUTO_LOCK.md), [password tools](docs/PASSWORD_TOOLS.md),
   [icon licenses](docs/ICON_LICENSES.md), [R8](docs/R8.md).
+- [UI motion](docs/UI_MOTION.md): animations included since 0.6.3 and their security constraints.
 - [KDBX compatibility](docs/KDBX_COMPATIBILITY.md),
   [PQC dependencies/vectors](docs/PQC_DEPENDENCIES.md).
 - [Security explanation in Russian](docs/HOW_IT_WORKS_AND_SECURITY_RU.md).

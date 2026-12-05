@@ -6,6 +6,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -71,7 +78,7 @@ class MainActivity : ComponentActivity() {
         content.setContent {
             val state by vault.ui.collectAsStateWithLifecycle()
             val dark = state.darkTheme ?: isSystemInDarkTheme()
-            MaterialTheme(colorScheme = vaultColorScheme(dark)) {
+            MaterialTheme(colorScheme = animatedVaultColorScheme(dark)) {
                 Surface(Modifier.fillMaxSize()) {
                     VaultApp(state, vault,
                         onCreate = { vault.returnToFiles(); createDocument.launch("PQVault.pqv") },
@@ -114,6 +121,7 @@ internal fun VaultApp(state: VaultUiState, vault: VaultViewModel, onCreate: () -
         return
     }
     val selected = state.entries.find { it.id == state.selected }
+    val showBack = state.screen != Screen.Entries || state.entryFilter != EntryFilter.Groups
     Scaffold(
         modifier = Modifier.safeDrawingPadding(),
         bottomBar = {
@@ -124,9 +132,10 @@ internal fun VaultApp(state: VaultUiState, vault: VaultViewModel, onCreate: () -
         topBar = {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (state.screen != Screen.Entries || state.entryFilter != EntryFilter.Groups) {
+                    AnimatedVisibility(showBack, enter = fadeIn(tween(160)) + expandHorizontally(tween(220)),
+                        exit = fadeOut(tween(120)) + shrinkHorizontally(tween(220))) {
                         CompactIconAction(if (state.screen == Screen.Entries) "До груп" else "До списку",
-                            R.drawable.pq_icon_back, enabled = !state.busy) {
+                            R.drawable.pq_icon_back, enabled = !state.busy && showBack) {
                             if (state.screen == Screen.Entries) vault.openEntries(EntryFilter.Groups) else vault.navigate(Screen.Entries)
                         }
                     }
@@ -141,7 +150,8 @@ internal fun VaultApp(state: VaultUiState, vault: VaultViewModel, onCreate: () -
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 16.dp)) {
+            Column(Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 16.dp)
+                .enterMotion(state.screen to state.entryFilter)) {
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 16.dp)) }
                 state.notice?.let { Text(it, modifier = Modifier.padding(bottom = 16.dp)) }
                 when (state.screen) {
@@ -216,7 +226,7 @@ private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel, onRecovery:
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp)) }
         Spacer(Modifier.height(24.dp))
         Button(onClick = { val bytes = password.toByteArray(Charsets.UTF_8); password = ""; confirmation = ""; vault.unlock(bytes) },
-            enabled = canSubmit, modifier = Modifier.heightIn(min = 48.dp)) {
+            enabled = canSubmit, modifier = Modifier.heightIn(min = 48.dp).animateContentSize(tween(160))) {
             Text(if (state.busy) "Відкриваємо…" else if (state.hasVault) "Розблокувати" else "Створити базу")
         }
         if (state.hasRecovery) OutlinedButton(onClick = onRecovery, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Зберегти відновлену копію") }
@@ -265,7 +275,8 @@ internal fun DetailScreen(entry: EntryView, state: VaultUiState, vault: VaultVie
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Видалити") }
         }
     }
-    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Видалити запис?") }, text = { Text("Запис буде видалено з цієї бази.") },
+    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, modifier = Modifier.enterMotion(Unit),
+        title = { Text("Видалити запис?") }, text = { Text("Запис буде видалено з цієї бази.") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; vault.deleteEntry(entry.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Видалити") } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Скасувати") } })
 }

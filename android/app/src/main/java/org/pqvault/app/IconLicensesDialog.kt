@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 internal fun IconLicensesDialog(onClose: () -> Unit) {
     val resources = LocalContext.current.resources
     val text = remember(resources) { resources.openRawResource(R.raw.pq_icon_licenses).bufferedReader().use { it.readText() } }
-    AlertDialog(onDismissRequest = onClose, title = { Text("Ліцензії значків") },
+    AlertDialog(onDismissRequest = onClose, modifier = Modifier.enterMotion(Unit), title = { Text("Ліцензії значків") },
         text = { Text(text, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) },
         confirmButton = { TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text("Закрити") } })

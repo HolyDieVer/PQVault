@@ -135,6 +135,20 @@ class GroupsUiTest {
         main { vm.onForeground(newer); vm.setAutoLockSeconds(30) }
     }
 
+    @Test fun pressFeedbackKeepsTheTouchTargetAndDoesNotDelayTheAction() {
+        var clicks = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme { CompactIconAction("Motion test action", R.drawable.pq_icon_plus) { clicks++ } }
+        }
+        val action = compose.onNodeWithContentDescription("Motion test action")
+        action.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(64)
+        action.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        action.performTouchInput { up() }
+        compose.runOnIdle { assertEquals(1, clicks) }
+    }
+
     private data class Viewport(val width: Int, val height: Int, val font: Float, val dark: Boolean)
     @Test fun compactActionsRemainAccessibleOnSmallLandscapeAndLargeFontInBothThemes() = withVault { vm ->
         var viewport by mutableStateOf(Viewport(320, 480, 1f, false))

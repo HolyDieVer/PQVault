@@ -1,6 +1,10 @@
 package org.pqvault.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -29,17 +33,20 @@ private fun iconResource(id: String) = when (id) {
 @Composable
 internal fun VaultIcon(id: String?, group: Boolean = false, description: String? = null) {
     val resolved = VaultIconIds.resolve(id, group)
-    val brand = resolved == "discord" || resolved == "steam"
     val surface = MaterialTheme.colorScheme.surface
     val dark = (surface.red * 0.299f + surface.green * 0.587f + surface.blue * 0.114f) < 0.5f
-    Icon(painterResource(iconResource(resolved)), description, Modifier.size(24.dp),
-        tint = if (brand) (if (dark) Color.White else Color.Black) else LocalContentColor.current)
+    Crossfade(resolved, modifier = Modifier.size(24.dp), animationSpec = tween(160), label = "vault icon") { id ->
+        val brand = id == "discord" || id == "steam"
+        Icon(painterResource(iconResource(id)), description, Modifier.fillMaxSize(),
+            tint = if (brand) (if (dark) Color.White else Color.Black) else LocalContentColor.current)
+    }
 }
 
 @Composable
 internal fun CompactIconAction(label: String, resource: Int, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
-        Icon(painterResource(resource), contentDescription = label, modifier = Modifier.size(24.dp))
+    val interaction = remember { MutableInteractionSource() }
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp), interactionSource = interaction) {
+        Icon(painterResource(resource), contentDescription = label, modifier = Modifier.size(24.dp).pressMotion(interaction))
     }
 }
 
@@ -48,12 +55,12 @@ internal fun CompactIconAction(label: String, resource: Int, enabled: Boolean = 
 internal fun IconPicker(iconId: String, group: Boolean = false, enabled: Boolean = true, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val resolved = VaultIconIds.resolve(iconId, group)
-    OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+    OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).animateContentSize(tween(160))) {
         VaultIcon(resolved)
         Spacer(Modifier.width(8.dp))
         Text("Значок: ${VaultIconIds.labels.getValue(resolved)}")
     }
-    if (open) AlertDialog(
+    if (open) AlertDialog(modifier = Modifier.enterMotion(Unit),
         onDismissRequest = { open = false }, title = { Text("Оберіть значок") },
         text = {
             FlowRow(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
@@ -77,7 +84,7 @@ internal fun GroupSelector(selectedId: String?, groups: Map<String, GroupView>, 
         Text("Група", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box {
             OutlinedButton(onClick = { expanded = true }, enabled = enabled,
-                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Обрати групу" }) {
+                modifier = Modifier.heightIn(min = 48.dp).animateContentSize(tween(160)).semantics { contentDescription = "Обрати групу" }) {
                 VaultIcon(groups[selectedId]?.iconId ?: "folder", group = true)
                 Spacer(Modifier.width(8.dp))
                 Text(groups[selectedId]?.name ?: "Без групи")

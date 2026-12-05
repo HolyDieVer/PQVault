@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,7 +29,7 @@ internal fun PasswordGeneratorDialog(state: VaultUiState, vault: VaultViewModel,
     DisposableEffect(vault) { onDispose { vault.closeGenerator() } }
     Dialog(onDismissRequest = { vault.closeGenerator() },
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
-        Surface(shape = MaterialTheme.shapes.large) {
+        Surface(modifier = Modifier.enterMotion(Unit).animateContentSize(tween(160)), shape = MaterialTheme.shapes.large) {
             Column(Modifier.fillMaxWidth().widthIn(max = 560.dp).heightIn(max = 720.dp)
                 .verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {

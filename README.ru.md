@@ -1,6 +1,6 @@
 # PQVault
 
-> Current release: **0.6.2-prototype**. For updated universal/per-ABI APK downloads,
+> Current release: **0.6.3-prototype**. For updated universal/per-ABI APK downloads,
 > build paths and verification, see the [English README](README.md).
 > The previous overview below describes earlier prototypes.
 

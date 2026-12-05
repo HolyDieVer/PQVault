@@ -6,6 +6,8 @@ import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -117,6 +119,57 @@ class PasswordUiTest {
         assertEquals("hidden-ui-test-only", revealed?.toString(Charsets.UTF_8))
         main { vm.hideSecret() }
         assertTrue(requireNotNull(revealed).all { it == 0.toByte() })
+    }
+
+    @Test fun lockDuringEntranceMotionRemovesSecretUiOnTheNextFrame() = withVault { vm ->
+        main { vm.navigate(Screen.Detail, id); vm.reveal(id) }
+        val bytes = requireNotNull(runBlocking { withTimeout(10_000) { vm.ui.first { it.revealed != null } } }.revealed)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val state by vm.ui.collectAsState()
+            MaterialTheme { VaultApp(state, vm, {}, {}, {}) }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        main { vm.lock() }
+        assertTrue(bytes.all { it == 0.toByte() })
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("hidden-ui-test-only").assertDoesNotExist()
+        compose.onNodeWithText("Synthetic tools").assertDoesNotExist()
+        compose.onNodeWithText("Майстер-пароль").assertExists()
+    }
+
+    @Test fun hideDuringEntranceMotionRemovesPlaintextOnTheNextFrame() = withVault { vm ->
+        main { vm.navigate(Screen.Detail, id); vm.reveal(id) }
+        val bytes = requireNotNull(runBlocking { withTimeout(10_000) { vm.ui.first { it.revealed != null } } }.revealed)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val state by vm.ui.collectAsState()
+            MaterialTheme { VaultApp(state, vm, {}, {}, {}) }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        main { vm.hideSecret() }
+        assertTrue(bytes.all { it == 0.toByte() })
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("hidden-ui-test-only").assertDoesNotExist()
+        compose.onNodeWithText("••••••••••••").assertExists()
+    }
+
+    @Test fun changingThemeDuringMotionKeepsTheUnsubmittedEditorDraft() = withVault { vm ->
+        var dark by mutableStateOf(false)
+        val before = vm.ui.value.entries
+        main { vm.navigate(Screen.Edit, id) }
+        compose.setContent {
+            val state by vm.ui.collectAsState()
+            MaterialTheme(colorScheme = animatedVaultColorScheme(dark)) { VaultApp(state, vm, {}, {}, {}) }
+        }
+        compose.onNodeWithTag("entry-password").performTextInput("draft-only")
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { dark = true }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithTag("entry-password").assert(hasText("••••••••••"))
+        compose.mainClock.advanceTimeBy(240)
+        compose.onNodeWithTag("entry-password").assert(hasText("••••••••••"))
+        assertEquals(before, vm.ui.value.entries)
     }
 
     @Test fun generatorExplainsNoTypesAndLengthBelowEnabledTypeCount() = withVault { vm ->
