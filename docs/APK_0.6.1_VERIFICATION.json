@@ -1,0 +1,37 @@
+{
+  "apk": "/sdcard/Download/PQVault-0.6.1-r8-1e43e853.apk",
+  "sha256_file": "/sdcard/Download/PQVault-0.6.1-r8-1e43e853.apk.sha256",
+  "sha256": "1e43e853c3d72f9c48fcfda83e66ae46f118cff69c3806b39ead29ce56332202",
+  "version_name": "0.6.1-prototype",
+  "version_code": 8,
+  "bytes": 2271973,
+  "verified_at_utc": "2026-12-05T09:48:17.864072+00:00",
+  "signer_sha256": "255ec2d50c442ab6446d1ade278776dd841154329ffc809352f9c90eb56dfc49",
+  "signer_matches_0_6_0": true,
+  "apk_signature_v2": true,
+  "removed_restore_label_absent_from_dex": true,
+  "rust_tests": 62,
+  "jvm": {
+    "Debug": {
+      "tests": 45,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "Release": {
+      "tests": 45,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "r8": {
+    "jni_methods": 13,
+    "offline_notices_and_icons": true,
+    "public_view_model_constructor": true,
+    "rejected_artifact_mutations": 4,
+    "wipe_methods": 10
+  },
+  "android_instrumentation": "compiled_only",
+  "device_execution": false
+}

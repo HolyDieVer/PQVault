@@ -57,7 +57,8 @@ debug instrumentation source and verifies optimized DEX JNI/factory/wipe contrac
 The verifier checks each release APK's exact ABI set, ELF architecture/alignment
 and JNI exports; its self-check rejects 16 damaged synthetic ELF cases and four
 deliberately damaged in-memory DEX copies. It does not install
-the APK or execute device tests. Both prototype variants use the existing development signer for local updates.
+the APK or execute device tests. Both variants use the current build host's
+development signer; updates across different build-host keys are not supported.
 This is not a production release key. See [R8.md](R8.md).
 
 ## Ordinary Linux x86_64 host

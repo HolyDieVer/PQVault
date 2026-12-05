@@ -14,6 +14,9 @@ Android **0.6.2-prototype**, `versionCode=9`. Android 26+; arm64-v8a,
 armeabi-v7a, x86 and x86_64 (universal and per-ABI APKs);
 compile/target SDK 35. Release builds use R8 and resource shrinking.
 
+Version 0.6.1 removes the duplicate restore buttons. A backup is opened through
+**Відкрити файл**, using the same verified file-opening path.
+
 The app supports:
 
 - Creating and opening encrypted `.pqv` files through Android Storage Access
@@ -63,7 +66,7 @@ or cancellation; an already-started provider write can finish after locking.
 
 **A backup only on the same phone does not protect against losing that phone.**
 Keep an independent copy of the file and its master password. Open the file on
-another compatible device using **Відновити з копії** or **Відкрити файл**.
+another compatible device using **Відкрити файл**.
 The previous phone's Keystore is not required. A forgotten master password
 cannot currently be recovered. An old snapshot still needs the password used
 when that snapshot was created, even after the live vault's password changes.
@@ -137,6 +140,10 @@ SDK 35/NDK r27d; `argon2`0.5.3, `aes-gcm`0.10.3, `ml-kem`0.3.4,
 `keepass`0.18.5. Lockfiles and verification metadata are versioned.
 Bit-for-bit APK reproducibility is not claimed. Current prototype APKs use a
 development signer; private signing keys and local vaults are not published.
+The 0.6.2 release signer differs from the earlier phone-built 0.6.1 APK. Android
+cannot update between those certificates in place. Keep a verified external
+encrypted backup and its master password before switching builds; uninstalling
+deletes app-private vault/recovery data.
 
 ## Documentation and limits
 

@@ -39,7 +39,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // This prototype keeps the existing development signer so local updates retain app data.
+            // Prototype signer; different build hosts may use different development keys.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
