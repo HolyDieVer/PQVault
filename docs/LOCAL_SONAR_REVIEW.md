@@ -79,3 +79,10 @@ The release adds all four Android ABIs at the user's request. The historical
 arm64-only scope acceptance above no longer applies; x86_64 is now packaged.
 ChromeOS runtime behavior has not been tested. Current release evidence is in
 [APK_0.6.2_VERIFICATION.md](APK_0.6.2_VERIFICATION.md).
+
+The final 0.6.2 analysis indexed 108 files and has **zero open findings**:
+four false positives, two accepted brand-vector warnings, and the ABI warning
+now fixed by code. The **Quality Gate fails solely on `new_coverage=0`** because
+no coverage report is imported. The earlier green first-baseline gate above
+does not describe this release. No gate requirements or coverage exclusions were
+changed to hide the failure. Final evidence: `.artifacts/sonar/report-release-0.6.2.json`.
