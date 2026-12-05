@@ -43,6 +43,19 @@ tasks.withType<Test>().configureEach {
     systemProperty("pqvault.projectRoot", rootProject.projectDir.parentFile.absolutePath)
 }
 
+// Give the CLI scanner the actual Kotlin classpath without adding a Gradle plugin.
+tasks.register("writeSonarLibraries") {
+    dependsOn("compileDebugKotlin")
+    doLast {
+        val jars = tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileDebugKotlin")
+            .get().libraries.filter { it.isFile && it.extension == "jar" }.files
+        check(jars.isNotEmpty()) { "No Kotlin dependency JARs found for SonarQube" }
+        val report = layout.buildDirectory.file("sonar/libraries.properties").get().asFile
+        report.parentFile.mkdirs()
+        report.writeText("sonar.java.libraries=${jars.joinToString(",") { it.absolutePath }}\n")
+    }
+}
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     implementation("androidx.activity:activity-compose:1.10.1")
