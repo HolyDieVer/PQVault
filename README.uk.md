@@ -1,5 +1,9 @@
 # PQVault
 
+> Current release: **0.6.2-prototype**. For updated universal/per-ABI APK downloads,
+> build paths and verification, see the [English README](README.md).
+> The translated overview below describes 0.6.1.
+
 [English](README.md) · [Українська](README.uk.md) · [Попередній російський огляд](README.ru.md)
 
 Офлайн-прототип менеджера паролів для Android: інтерфейс Kotlin/Jetpack Compose

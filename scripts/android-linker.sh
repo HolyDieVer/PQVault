@@ -11,5 +11,5 @@ if [[ ! -d "$prebuilt/sysroot" || ! -d "$resource" ]]; then
     echo "NDK r27d sysroot/runtime not found; set ANDROID_NDK_HOME." >&2
     exit 1
 fi
-exec clang --target=aarch64-linux-android26 --sysroot="$prebuilt/sysroot" \
+exec clang --target="${ANDROID_CLANG_TARGET:-aarch64-linux-android26}" --sysroot="$prebuilt/sysroot" \
     -resource-dir="$resource" -fuse-ld=lld -Wl,-z,max-page-size=16384 "$@"

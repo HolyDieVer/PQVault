@@ -59,24 +59,29 @@ internal fun EntriesScreen(state: VaultUiState, vault: VaultViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp)) }
             } else {
                 items(entries, key = { it.id }) { entry ->
-                    Card(onClick = { vault.navigate(Screen.Detail, entry.id) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Row(Modifier.padding(12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            VaultIcon(entry.iconId)
-                            Column(Modifier.weight(1f)) {
-                                Text(entry.title, style = MaterialTheme.typography.titleMedium)
-                                if (entry.username.isNotEmpty()) Text(entry.username, style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (filter == EntryFilter.All) state.categories[entry.category]?.let {
-                                    Text(it.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
+                    EntryRow(entry, if (filter == EntryFilter.All) state.categories[entry.category]?.name else null, !state.busy) {
+                        vault.navigate(Screen.Detail, entry.id)
                     }
                 }
                 if (entries.isEmpty()) item { Text(if (search.isBlank()) "Тут ще немає записів." else "Записів не знайдено.",
                     modifier = Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntryRow(entry: EntryView, groupName: String?, enabled: Boolean, onClick: () -> Unit) {
+    Card(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Row(Modifier.padding(12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            VaultIcon(entry.iconId)
+            Column(Modifier.weight(1f)) {
+                Text(entry.title, style = MaterialTheme.typography.titleMedium)
+                if (entry.username.isNotEmpty()) Text(entry.username, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                groupName?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
     }

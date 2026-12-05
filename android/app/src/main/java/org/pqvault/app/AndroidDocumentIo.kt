@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Process
 import android.provider.OpenableColumns
 import android.util.AtomicFile
+import androidx.core.net.toUri
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -35,7 +36,7 @@ class AndroidDocumentIo(private val application: Application) : DocumentIo {
 
     override fun read(id: String): InputStream =
         if (id == LEGACY) legacy.openRead()
-        else resolver.openInputStream(Uri.parse(id)) ?: throw IOException("Cannot read selected document")
+        else resolver.openInputStream(id.toUri()) ?: throw IOException("Cannot read selected document")
 
     override fun write(id: String, bytes: ByteArray) {
         if (id == LEGACY) {
@@ -44,7 +45,7 @@ class AndroidDocumentIo(private val application: Application) : DocumentIo {
             catch (error: Exception) { legacy.failWrite(output); throw error }
         } else {
             // Explicit truncation avoids retaining old ciphertext when a vault shrinks.
-            val output = resolver.openOutputStream(Uri.parse(id), "rwt")
+            val output = resolver.openOutputStream(id.toUri(), "rwt")
                 ?: throw IOException("Cannot write selected document")
             output.use { it.write(bytes); it.flush() }
         }

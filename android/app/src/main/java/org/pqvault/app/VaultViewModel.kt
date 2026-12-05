@@ -4,9 +4,11 @@ import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +31,11 @@ data class EntryView(
     val id: String, val title: String, val username: String, val url: String,
     val notes: String, val category: String?, val createdAt: Long, val modifiedAt: Long,
     val iconId: String = "key",
+)
+
+data class EntryDraft(
+    val title: String, val username: String, val url: String, val notes: String,
+    val categoryId: String?, val iconId: String,
 )
 
 data class VaultUiState(
@@ -63,7 +70,8 @@ data class VaultUiState(
 class VaultViewModel @JvmOverloads constructor(
     application: Application,
     private val passwordNative: PasswordNative = JniPasswordNative,
-    private val persistenceNative: VaultPersistenceNative = JniVaultPersistenceNative,
+    private val persistenceNative: VaultPersistenceNative = jniVaultPersistenceNative,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AndroidViewModel(application) {
     private val documents = AndroidDocumentIo(application)
     private val files = VaultFileStorage(documents, File(application.filesDir, "vault-recovery"))
@@ -91,7 +99,7 @@ class VaultViewModel @JvmOverloads constructor(
     }, ::lock)
     private val operation = Mutex()
     private val cleanupJob = SupervisorJob()
-    private val cleanupScope = CoroutineScope(Dispatchers.IO + cleanupJob)
+    private val cleanupScope = CoroutineScope(ioDispatcher + cleanupJob)
     private val state = MutableStateFlow(lockedState())
     val ui = state.asStateFlow()
 
@@ -122,16 +130,8 @@ class VaultViewModel @JvmOverloads constructor(
         state.value = state.value.copy(busy = true)
         viewModelScope.launch {
             try {
-                val selected = withContext(Dispatchers.IO) {
-                    operation.withLock {
-                        if (leases.epoch() != epoch) return@withLock null
-                        val target = documents.location(uri)
-                        if (!create) {
-                            try { files.open(target) }
-                            catch (error: Exception) { if (!files.hasRecovery(target)) throw error }
-                        }
-                        target
-                    }
+                val selected = withContext(ioDispatcher) {
+                    operation.withLock { readSelectedDocument(uri, create, epoch) }
                 }
                 if (selected != null && leases.epoch() == epoch) {
                     candidate = selected; newDocument = create; state.value = lockedState()
@@ -140,6 +140,16 @@ class VaultViewModel @JvmOverloads constructor(
                 if (leases.epoch() == epoch) state.value = lockedState().copy(error = "Не вдалося відкрити файл. Оберіть доступну базу PQVault (.pqv).")
             }
         }
+    }
+
+    private fun readSelectedDocument(uri: Uri, create: Boolean, epoch: Long): VaultLocation? {
+        if (leases.epoch() != epoch) return null
+        val target = documents.location(uri)
+        if (!create) {
+            try { files.open(target) }
+            catch (error: Exception) { if (!files.hasRecovery(target)) throw error }
+        }
+        return target
     }
 
     fun selectLegacy() {
@@ -183,15 +193,16 @@ class VaultViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             var encrypted: ByteArray? = null
             try {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     operation.withLock {
                         encrypted = saver.snapshot(current, epoch)
                     }
                 }
-                if (leases.epoch() != epoch || leases.current() != current || encrypted == null) return@launch
+                val snapshot = encrypted ?: return@launch
+                if (!sessionIsCurrent(current, epoch)) return@launch
                 // This is an intentional export of ciphertext while locked, independent of native leases.
                 lock()
-                backup = BackupSnapshot(source, encrypted!!, capturedAt)
+                backup = BackupSnapshot(source, snapshot, capturedAt)
                 encrypted = null
                 state.value = lockedState().copy(notice = "Копію зафіксовано до вибору місця. Вона містить збережені записи; незбережене введення редактора не включено.")
                 onReady()
@@ -220,13 +231,8 @@ class VaultViewModel @JvmOverloads constructor(
         state.value = state.value.copy(busy = true, error = null)
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    operation.withLock {
-                        if (leases.epoch() != epoch) return@withLock
-                        val target = documents.location(uri)
-                        if (leases.epoch() != epoch) return@withLock
-                        files.exportBackup(captured.source, target, captured.encrypted) { leases.epoch() == epoch }
-                    }
+                withContext(ioDispatcher) {
+                    operation.withLock { exportCapturedBackup(uri, captured, epoch) }
                 }
                 if (leases.epoch() == epoch) {
                     clearBackup()
@@ -238,6 +244,13 @@ class VaultViewModel @JvmOverloads constructor(
         }
     }
 
+    private fun exportCapturedBackup(uri: Uri, captured: BackupSnapshot, epoch: Long) {
+        if (leases.epoch() != epoch) return
+        val target = documents.location(uri)
+        if (leases.epoch() != epoch) return
+        files.exportBackup(captured.source, target, captured.encrypted) { leases.epoch() == epoch }
+    }
+
     fun exportRecovery(uri: Uri) {
         if (backgrounded) return
         val source = candidate ?: location ?: return
@@ -247,7 +260,7 @@ class VaultViewModel @JvmOverloads constructor(
         state.value = state.value.copy(busy = true, error = null)
         viewModelScope.launch {
             try {
-                val destination = withContext(Dispatchers.IO) {
+                val destination = withContext(ioDispatcher) {
                     operation.withLock {
                         val target = documents.location(uri)
                         if (leases.epoch() != epoch) return@withLock null
@@ -265,9 +278,7 @@ class VaultViewModel @JvmOverloads constructor(
     }
 
     fun unlock(password: ByteArray) {
-        if (backgrounded) { password.fill(0); return }
-        if (state.value.busy) { password.fill(0); return }
-        if (leases.current() != 0L) { password.fill(0); return }
+        if (backgrounded || state.value.busy || leases.current() != 0L) { password.fill(0); return }
         val source = candidate ?: location ?: run { password.fill(0); return }
         val creating = newDocument
         val epoch = leases.beginPassword(password)
@@ -275,36 +286,42 @@ class VaultViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             var opened = 0L
             try {
-                val next = withContext(Dispatchers.IO) {
+                val next = withContext(ioDispatcher) {
                     operation.withLock {
-                        if (leases.epoch() != epoch) return@withLock null
-                        val encrypted = if (!creating) files.open(source) else null
-                        if (leases.epoch() != epoch) return@withLock null
-                        opened = if (encrypted != null) NativeBridge.unlock(encrypted, password) else NativeBridge.create(password)
-                        if (!leases.register(opened, epoch)) {
-                            discardNative(opened); opened = 0; return@withLock null
-                        }
-                        if (creating) {
-                            persist(opened, source, epoch, create = true)
-                        }
-                        // Auxiliary key is reserved for later opt-in device-bound protection.
-                        // Failure does not block portable master-password recovery.
-                        runCatching { DeviceKey.provision() }
-                        readSnapshot(opened, state.value.copy(screen = Screen.Entries, hasVault = true, busy = false))
+                        openSnapshot(source, creating, password, epoch) { opened = it }
                     }
                 }
                 if (next != null && leases.epoch() == epoch) {
                     location = source; candidate = null; newDocument = false
                     clearBackup()
                     state.value = next.copy(canReturnToCurrent = false, hasBackupSnapshot = false, backupTime = null, notice = null)
-                } else if (opened != 0L) {
-                    withContext(NonCancellable + Dispatchers.IO) { discardNative(opened) }
-                }
+                } else discardOpenedNative(opened)
             } catch (_: Exception) {
-                if (opened != 0L) withContext(NonCancellable + Dispatchers.IO) { discardNative(opened) }
+                discardOpenedNative(opened)
                 if (leases.epoch() == epoch) state.value = lockedState().copy(error = "Не вдалося відкрити базу. Перевірте пароль і доступ до файлу.")
             } finally { leases.finishPassword(password) }
         }
+    }
+
+    private fun openSnapshot(source: VaultLocation, creating: Boolean, password: ByteArray, epoch: Long, onOpened: (Long) -> Unit): VaultUiState? {
+        if (leases.epoch() != epoch) return null
+        val encrypted = if (!creating) files.open(source) else null
+        if (leases.epoch() != epoch) return null
+        val opened = if (encrypted != null) NativeBridge.unlock(encrypted, password) else NativeBridge.create(password)
+        // The caller owns cleanup before any registration, persistence or snapshot can fail.
+        onOpened(opened)
+        if (!leases.register(opened, epoch)) {
+            discardNative(opened); onOpened(0L); return null
+        }
+        if (creating) persist(opened, source, epoch, create = true)
+        // Auxiliary key is reserved for later opt-in device-bound protection.
+        // Failure does not block portable master-password recovery.
+        runCatching { DeviceKey.provision() }
+        return readSnapshot(opened, state.value.copy(screen = Screen.Entries, hasVault = true, busy = false))
+    }
+
+    private suspend fun discardOpenedNative(opened: Long) {
+        if (opened != 0L) withContext(NonCancellable + ioDispatcher) { discardNative(opened) }
     }
 
     private fun discardNative(native: Long) {
@@ -315,6 +332,8 @@ class VaultViewModel @JvmOverloads constructor(
     private fun persist(current: Long, source: VaultLocation, epoch: Long, create: Boolean = false) {
         saver.persist(current, epoch, files, source, create)
     }
+
+    private fun sessionIsCurrent(current: Long, epoch: Long) = leases.epoch() == epoch && leases.current() == current
 
     private fun readSnapshot(current: Long, base: VaultUiState): VaultUiState {
         val json = JSONObject(NativeBridge.snapshot(current))
@@ -340,8 +359,7 @@ class VaultViewModel @JvmOverloads constructor(
         if (state.value.busy) { cleanup(); return }
         val current = leases.current()
         if (current <= 0) { cleanup(); return }
-        val source = location
-        if (source == null || !source.writable) { cleanup(); return }
+        val source = location?.takeIf { it.writable } ?: run { cleanup(); return }
         var pendingAction: ((Long) -> Unit)? = action
         val epoch = leases.epoch()
         hideSecret()
@@ -350,9 +368,9 @@ class VaultViewModel @JvmOverloads constructor(
         state.value = state.value.copy(busy = true, error = null)
         viewModelScope.launch {
             try {
-                val next = withContext(Dispatchers.IO) {
+                val next = withContext(ioDispatcher) {
                     operation.withLock {
-                        if (leases.epoch() != epoch || leases.current() != current) return@withLock null
+                        if (!sessionIsCurrent(current, epoch)) return@withLock null
                         pendingAction?.invoke(current)
                         pendingAction = null
                         persist(current, source, epoch)
@@ -370,9 +388,9 @@ class VaultViewModel @JvmOverloads constructor(
         }
     }
 
-    fun saveEntry(existing: EntryView?, title: String, username: String, password: ByteArray, url: String, notes: String, categoryId: String?, iconId: String = existing?.iconId ?: "key") {
+    fun saveEntry(existing: EntryView?, draft: EntryDraft, password: ByteArray) {
         if (backgrounded) { password.fill(0); return }
-        if (title.isBlank() || (existing == null && password.isEmpty())) {
+        if (draft.title.isBlank() || (existing == null && password.isEmpty())) {
             password.fill(0)
             state.value = state.value.copy(error = "Вкажіть назву й пароль.")
             return
@@ -383,12 +401,12 @@ class VaultViewModel @JvmOverloads constructor(
             var actual = password
             try {
                 if (password.isEmpty() && existing != null) actual = NativeBridge.reveal(current, existing.id)
-                val category = categoryId ?: JSONObject.NULL
+                val category = draft.categoryId ?: JSONObject.NULL
                 val now = System.currentTimeMillis() / 1000
                 val entry = JSONObject().put("id", existing?.id ?: UUID.randomUUID().toString())
-                    .put("title", title.trim()).put("username", username)
-                    .put("password", actual.toString(Charsets.UTF_8)).put("url", url).put("notes", notes)
-                    .put("category", category).put("icon_id", iconId).put("created_at", existing?.createdAt ?: now).put("modified_at", now)
+                    .put("title", draft.title.trim()).put("username", draft.username)
+                    .put("password", actual.toString(Charsets.UTF_8)).put("url", draft.url).put("notes", draft.notes)
+                    .put("category", category).put("icon_id", draft.iconId).put("created_at", existing?.createdAt ?: now).put("modified_at", now)
                 NativeBridge.upsert(current, entry.toString())
             } finally { actual.fill(0); password.fill(0) }
         }
@@ -461,7 +479,7 @@ class VaultViewModel @JvmOverloads constructor(
 
     fun setAutoLockSeconds(seconds: Int) {
         if (backgrounded || seconds !in 0..AutoLockSettings.MAX_SECONDS) return
-        preferences.edit().putInt("auto-lock-seconds", seconds).apply()
+        preferences.edit { putInt("auto-lock-seconds", seconds) }
         state.value = state.value.copy(autoLockSeconds = seconds)
     }
 
@@ -483,15 +501,11 @@ class VaultViewModel @JvmOverloads constructor(
         val request = entryCopy.begin()
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    operation.withLock {
-                        if (leases.epoch() == epoch && entryCopy.isCurrent(request)) {
-                            entryCopy.complete(request, passwordNative.reveal(current, id))
-                        }
-                    }
+                withContext(ioDispatcher) {
+                    operation.withLock { readEntryPassword(current, id, epoch, request) }
                 }
                 // Runs on Main without suspension between validation and clipboard write.
-                if (leases.epoch() == epoch && leases.current() == current && state.value.screen == Screen.Detail && state.value.selected == id) {
+                if (sessionIsCurrent(current, epoch) && state.value.screen == Screen.Detail && state.value.selected == id) {
                     entryCopy.consume(request) { copyPasswordBytes(it.copyOf()) }
                 }
             } catch (_: Exception) {
@@ -499,6 +513,12 @@ class VaultViewModel @JvmOverloads constructor(
                     state.value = state.value.copy(error = "Не вдалося скопіювати пароль.")
                 }
             } finally { entryCopy.discard(request) }
+        }
+    }
+
+    private fun readEntryPassword(current: Long, id: String, epoch: Long, request: Long) {
+        if (leases.epoch() == epoch && entryCopy.isCurrent(request)) {
+            entryCopy.complete(request, passwordNative.reveal(current, id))
         }
     }
 
@@ -534,11 +554,7 @@ class VaultViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             var retained = false
             try {
-                withContext(Dispatchers.IO) {
-                    if (leases.epoch() == epoch && generator.isCurrent(request)) {
-                        generator.complete(request, passwordNative.generate(options.length, options.types))
-                    }
-                }
+                withContext(ioDispatcher) { generatePasswordBytes(options, epoch, request) }
                 if (leases.epoch() == epoch && state.value.generatorOpen) {
                     retained = generator.read(request) { bytes ->
                         state.value = state.value.copy(generated = bytes, generatorBusy = false)
@@ -549,6 +565,12 @@ class VaultViewModel @JvmOverloads constructor(
                     state.value = state.value.copy(generatorBusy = false, generatorError = "Не вдалося згенерувати пароль. Спробуйте ще раз.")
                 }
             } finally { if (!retained) generator.discard(request) }
+        }
+    }
+
+    private fun generatePasswordBytes(options: GeneratorOptions, epoch: Long, request: Long) {
+        if (leases.epoch() == epoch && generator.isCurrent(request)) {
+            generator.complete(request, passwordNative.generate(options.length, options.types))
         }
     }
 
@@ -573,7 +595,7 @@ class VaultViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             var secret: ByteArray? = null
             try {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     operation.withLock {
                         if (leases.epoch() == epoch && revealGeneration.get() == request) {
                             // Own the buffer before crossing a cancellable context boundary.
@@ -598,7 +620,7 @@ class VaultViewModel @JvmOverloads constructor(
 
     fun setTheme(dark: Boolean?) {
         if (backgrounded) return
-        preferences.edit().putString("theme", when (dark) { true -> "dark"; false -> "light"; null -> "system" }).apply()
+        preferences.edit { putString("theme", when (dark) { true -> "dark"; false -> "light"; null -> "system" }) }
         state.value = state.value.copy(darkTheme = dark)
     }
 

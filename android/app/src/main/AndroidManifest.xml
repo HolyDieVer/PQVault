@@ -4,8 +4,10 @@
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@drawable/pq_icon_lock"
         android:label="PQVault"
         android:theme="@style/Theme.PQVault"
+        android:usesCleartextTraffic="false"
         android:supportsRtl="true">
         <activity
             android:name=".MainActivity"

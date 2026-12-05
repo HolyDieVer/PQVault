@@ -29,6 +29,9 @@ import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
+private const val VAULT_MIME_TYPE = "application/octet-stream"
+private const val PROTOTYPE_NOTICE = "Прототип. Лише тестові дані."
+
 class MainActivity : ComponentActivity() {
     private val vault: VaultViewModel by viewModels()
     private val foregroundOwner = Any()
@@ -39,16 +42,16 @@ class MainActivity : ComponentActivity() {
     private fun documentResult(action: () -> Unit) {
         if (foreground) action() else pendingResult = action
     }
-    private val createDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+    private val createDocument = registerForActivityResult(ActivityResultContracts.CreateDocument(VAULT_MIME_TYPE)) { uri ->
         documentResult { uri?.let { vault.selectDocument(it, create = true) } }
     }
     private val openDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         documentResult { uri?.let { vault.selectDocument(it, create = false) } }
     }
-    private val recoveryDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+    private val recoveryDocument = registerForActivityResult(ActivityResultContracts.CreateDocument(VAULT_MIME_TYPE)) { uri ->
         documentResult { uri?.let { vault.exportRecovery(it) } }
     }
-    private val backupDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+    private val backupDocument = registerForActivityResult(ActivityResultContracts.CreateDocument(VAULT_MIME_TYPE)) { uri ->
         documentResult { if (uri != null) vault.exportBackup(uri) else vault.cancelBackup() }
     }
 
@@ -175,7 +178,7 @@ private fun FilesScreen(state: VaultUiState, vault: VaultViewModel, onCreate: ()
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 16.dp)) }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 16.dp))
         Spacer(Modifier.height(24.dp))
-        Text("Прототип. Лише тестові дані.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(PROTOTYPE_NOTICE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -224,7 +227,7 @@ private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel, onRecovery:
         if (state.canReturnToCurrent) Text("Обраний файл буде поточною базою лише після успішної перевірки майстер-паролем. Попередній файл не перезаписується.", style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = { vault.returnToFiles() }, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Обрати інший файл") }
         Spacer(Modifier.height(24.dp))
-        Text("Прототип. Лише тестові дані.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(PROTOTYPE_NOTICE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -298,7 +301,7 @@ internal fun EditScreen(entry: EntryView?, state: VaultUiState, vault: VaultView
         OutlinedTextField(url, { url = it }, label = { Text("URL") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(), enabled = editable)
         OutlinedTextField(notes, { notes = it }, label = { Text("Нотатки") }, minLines = 3, modifier = Modifier.fillMaxWidth(), enabled = editable)
         GroupSelector(categoryId, state.categories, enabled = editable) { categoryId = it }
-        Button(onClick = { val bytes = password.toByteArray(Charsets.UTF_8); password = ""; vault.saveEntry(entry, title, username, bytes, url, notes, categoryId, iconId) },
+        Button(onClick = { val bytes = password.toByteArray(Charsets.UTF_8); password = ""; vault.saveEntry(entry, EntryDraft(title, username, url, notes, categoryId, iconId), bytes) },
             modifier = Modifier.heightIn(min = 48.dp), enabled = editable && title.isNotBlank() && (entry != null || password.isNotEmpty())) { Text("Зберегти") }
     }
     if (state.generatorOpen) PasswordGeneratorDialog(state, vault) { bytes -> password = bytes.toString(Charsets.UTF_8) }
@@ -335,7 +338,7 @@ private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel, onBackup:
         Text("Копія містить стан бази на момент натискання: записи після «Зберегти». Незбережене введення редактора не включено. Перед вибором місця база блокується.")
         OutlinedButton(onClick = onBackup, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Зберегти зашифровану копію") }
         Text("Оберіть місце самостійно. Копія лише на цьому телефоні не захищає від його втрати. Збережіть незалежну копію .pqv та майстер-пароль; вони потрібні на іншому сумісному пристрої. Копію можна відкрити через «Відкрити файл» на стартовому екрані. Забутий майстер-пароль відновити неможливо.")
-        Text("Прототип. Лише тестові дані.", color = MaterialTheme.colorScheme.error)
+        Text(PROTOTYPE_NOTICE, color = MaterialTheme.colorScheme.error)
         OutlinedButton(onClick = { vault.lock() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Заблокувати базу") }
         HorizontalDivider()
         TextButton(onClick = { licensesOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Ліцензії значків") }

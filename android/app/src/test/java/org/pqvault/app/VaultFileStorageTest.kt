@@ -7,6 +7,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.InputStream
 import java.io.IOException
+import java.nio.file.Files
 
 class VaultFileStorageTest {
     @get:Rule val temp = TemporaryFolder()
@@ -16,6 +17,7 @@ class VaultFileStorageTest {
         var failId: String? = null
         var failReadId: String? = null
         var externalAfterWrite: ByteArray? = null
+        var afterWrite: (() -> Unit)? = null
         override fun read(id: String): InputStream {
             if (id == failReadId) throw IOException("Synthetic offline provider")
             return File(id).inputStream()
@@ -28,6 +30,7 @@ class VaultFileStorageTest {
             }
             File(id).writeBytes(bytes)
             externalAfterWrite?.let { update -> externalAfterWrite = null; File(id).writeBytes(update) }
+            afterWrite?.let { callback -> afterWrite = null; callback() }
         }
     }
 
@@ -50,6 +53,39 @@ class VaultFileStorageTest {
         val storage = VaultFileStorage(DiskDocuments(), temp.newFolder("recovery"))
         assertArrayEquals(sample(3), storage.open(location(file)))
         assertArrayEquals(sample(3), file.readBytes())
+    }
+
+    @Test fun failedCleanupReportsTheSavedVaultAndRetainsPendingRecovery() {
+        val file = temp.newFile("cleanup-failure.pqv").apply { writeBytes(sample(1)) }
+        val recovery = temp.newFolder("cleanup-recovery")
+        val io = DiskDocuments()
+        val storage = VaultFileStorage(io, recovery)
+        storage.open(location(file))
+        io.afterWrite = {
+            val previous = requireNotNull(recovery.listFiles()).single { it.name.endsWith(".previous.pqv") }
+            Files.delete(previous.toPath())
+            check(previous.mkdir())
+            File(previous, "blocked").writeText("synthetic cleanup blocker")
+        }
+        val error = assertThrows(IOException::class.java) { storage.save(location(file), sample(2)) }
+        assertEquals("Vault saved; encrypted recovery cleanup failed", error.message)
+        assertArrayEquals(sample(2), file.readBytes())
+        assertTrue(storage.hasRecovery(location(file)))
+        val destination = temp.newFile("cleanup-recovered.pqv")
+        storage.exportRecovery(location(file), location(destination))
+        assertArrayEquals(sample(2), destination.readBytes())
+    }
+
+    @Test fun cleanupToleratesRecoveryCopiesAlreadyRemoved() {
+        val file = temp.newFile("already-cleaned.pqv").apply { writeBytes(sample(1)) }
+        val recovery = temp.newFolder("already-cleaned-recovery")
+        val io = DiskDocuments()
+        val storage = VaultFileStorage(io, recovery)
+        storage.open(location(file))
+        io.afterWrite = { requireNotNull(recovery.listFiles()).forEach { Files.delete(it.toPath()) } }
+        storage.save(location(file), sample(2))
+        assertArrayEquals(sample(2), file.readBytes())
+        assertFalse(storage.hasRecovery(location(file)))
     }
 
     @Test fun createNeverOverwritesANonemptyTarget() {

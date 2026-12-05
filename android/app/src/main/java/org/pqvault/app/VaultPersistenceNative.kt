@@ -5,6 +5,4 @@ fun interface VaultPersistenceNative {
     fun save(handle: Long): ByteArray
 }
 
-object JniVaultPersistenceNative : VaultPersistenceNative {
-    override fun save(handle: Long): ByteArray = NativeBridge.save(handle)
-}
+val jniVaultPersistenceNative = VaultPersistenceNative { NativeBridge.save(it) }
