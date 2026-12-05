@@ -10,8 +10,11 @@ until an independent security audit.**
 
 ## Current version
 
-Android **0.6.0-prototype**, `versionCode=7`. Android 26+, arm64-v8a,
+Android **0.6.1-prototype**, `versionCode=8`. Android 26+, arm64-v8a,
 compile/target SDK 35. Release builds use R8 and resource shrinking.
+
+Version 0.6.1 removes the duplicate restore buttons. A backup is opened through
+**Відкрити файл**, using the same verified file-opening path.
 
 The app supports:
 
@@ -62,7 +65,7 @@ or cancellation; an already-started provider write can finish after locking.
 
 **A backup only on the same phone does not protect against losing that phone.**
 Keep an independent copy of the file and its master password. Open the file on
-another compatible device using **Відновити з копії** or **Відкрити файл**.
+another compatible device using **Відкрити файл**.
 The previous phone's Keystore is not required. A forgotten master password
 cannot currently be recovered. An old snapshot still needs the password used
 when that snapshot was created, even after the live vault's password changes.
@@ -98,7 +101,7 @@ Prepare the pinned tools as described in [Development](docs/DEVELOPMENT.md).
 Release output: `android/app/build/outputs/apk/release/app-release.apk`.
 Debug output: `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-The 0.6.0 verification covers 62 Rust tests, actual host JVM/JNI smoke, and 45 unique
+The 0.6.1 verification covers 62 Rust tests, actual host JVM/JNI smoke, and 45 unique
 JVM scenarios for each debug/release classpath. Optimized APK checks cover 13 JNI
 signatures/exports, the ViewModel factory constructor, 10 explicit byte-array wipe
 paths, offline icon notices, and rejection of 4 damaged DEX variants.
@@ -106,7 +109,7 @@ paths, offline icon notices, and rejection of 4 damaged DEX variants.
 **Android instrumentation has only been compiled. It has not been executed on
 a device, and the optimized APK has not been run on a device.** JVM classfile
 and static DEX checks are not device execution or proof of physical erasure.
-See the [0.6.0 verification report](docs/APK_0.6.0_VERIFICATION.md).
+See the [0.6.1 verification report](docs/APK_0.6.1_VERIFICATION.md).
 
 ## Repository
 

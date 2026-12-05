@@ -15,8 +15,8 @@ android {
         applicationId = "org.pqvault.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.6.0-prototype"
+        versionCode = 8
+        versionName = "0.6.1-prototype"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

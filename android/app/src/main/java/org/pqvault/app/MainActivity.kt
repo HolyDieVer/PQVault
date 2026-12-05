@@ -146,7 +146,7 @@ internal fun VaultApp(state: VaultUiState, vault: VaultViewModel, onCreate: () -
                     Screen.Detail -> selected?.let { DetailScreen(it, state, vault) }
                     Screen.Edit -> EditScreen(selected, state, vault)
                     Screen.GroupEdit -> GroupEditScreen(state, vault)
-                    Screen.Settings -> SettingsScreen(state, vault, onBackup, onOpen)
+                    Screen.Settings -> SettingsScreen(state, vault, onBackup)
                     Screen.Unlock, Screen.Files -> Unit
                 }
             }
@@ -167,10 +167,9 @@ private fun FilesScreen(state: VaultUiState, vault: VaultViewModel, onCreate: ()
         Button(onClick = onCreate, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Створити базу") }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = onOpen, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Відкрити файл") }
-        OutlinedButton(onClick = onOpen, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Відновити з копії") }
         if (state.canReturnToCurrent) TextButton(onClick = vault::returnToCurrent, enabled = !state.busy,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Повернутися до поточної бази") }
-        Text("Для відновлення на іншому пристрої потрібні незалежна копія .pqv і майстер-пароль. Копія лише на цьому телефоні не захищає від його втрати. Забутий майстер-пароль відновити неможливо.",
+        Text("Резервну копію відкривайте через «Відкрити файл». Для відновлення на іншому пристрої потрібні незалежна копія .pqv і майстер-пароль. Копія лише на цьому телефоні не захищає від його втрати. Забутий майстер-пароль відновити неможливо.",
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
         if (state.hasLegacy) TextButton(onClick = { vault.selectLegacy() }, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Відкрити базу попередньої версії") }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 16.dp)) }
@@ -306,7 +305,7 @@ internal fun EditScreen(entry: EntryView?, state: VaultUiState, vault: VaultView
 }
 
 @Composable
-private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel, onBackup: () -> Unit, onRestore: () -> Unit) {
+private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel, onBackup: () -> Unit) {
     var licensesOpen by remember { mutableStateOf(false) }
     var timeout by remember(state.autoLockSeconds) { mutableStateOf(state.autoLockSeconds.toString()) }
     val seconds = AutoLockSettings.parseSeconds(timeout)
@@ -335,8 +334,7 @@ private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel, onBackup:
         Text("Резервна копія", style = MaterialTheme.typography.titleMedium)
         Text("Копія містить стан бази на момент натискання: записи після «Зберегти». Незбережене введення редактора не включено. Перед вибором місця база блокується.")
         OutlinedButton(onClick = onBackup, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Зберегти зашифровану копію") }
-        OutlinedButton(onClick = onRestore, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Відновити з копії") }
-        Text("Оберіть місце самостійно. Копія лише на цьому телефоні не захищає від його втрати. Збережіть незалежну копію .pqv та майстер-пароль; вони потрібні на іншому сумісному пристрої. Забутий майстер-пароль відновити неможливо.")
+        Text("Оберіть місце самостійно. Копія лише на цьому телефоні не захищає від його втрати. Збережіть незалежну копію .pqv та майстер-пароль; вони потрібні на іншому сумісному пристрої. Копію можна відкрити через «Відкрити файл» на стартовому екрані. Забутий майстер-пароль відновити неможливо.")
         Text("Прототип. Лише тестові дані.", color = MaterialTheme.colorScheme.error)
         OutlinedButton(onClick = { vault.lock() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Заблокувати базу") }
         HorizontalDivider()
