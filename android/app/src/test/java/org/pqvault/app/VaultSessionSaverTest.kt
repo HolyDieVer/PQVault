@@ -68,7 +68,7 @@ class VaultSessionSaverTest {
         try {
             assertThrows(Exception::class.java) { saver.snapshot(handle, epoch) }
             assertEquals(handle, lease.current())
-            val fresh = VaultSessionSaver(lease, JniVaultPersistenceNative).snapshot(handle, lease.epoch())
+            val fresh = VaultSessionSaver(lease, jniVaultPersistenceNative).snapshot(handle, lease.epoch())
             val reopened = NativeBridge.unlock(fresh, "grace-test-only".toByteArray())
             NativeBridge.close(reopened)
         } finally { NativeBridge.close(lease.lock()) }
@@ -97,7 +97,7 @@ class VaultSessionSaverTest {
         val files = VaultFileStorage(io, temp.newFolder("blocked-recovery"))
         files.open(location)
         block.set(true)
-        val saver = VaultSessionSaver(lease, JniVaultPersistenceNative)
+        val saver = VaultSessionSaver(lease, jniVaultPersistenceNative)
         val result = AtomicReference<Throwable?>()
         val worker = thread {
             try { saver.persist(handle, epoch, files, location) } catch (error: Throwable) { result.set(error) }

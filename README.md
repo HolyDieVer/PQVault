@@ -10,7 +10,8 @@ until an independent security audit.**
 
 ## Current version
 
-Android **0.6.0-prototype**, `versionCode=7`. Android 26+, arm64-v8a,
+Android **0.6.2-prototype**, `versionCode=9`. Android 26+; arm64-v8a,
+armeabi-v7a, x86 and x86_64 (universal and per-ABI APKs);
 compile/target SDK 35. Release builds use R8 and resource shrinking.
 
 The app supports:
@@ -95,25 +96,29 @@ bash scripts/build-apk.sh
 ```
 
 Prepare the pinned tools as described in [Development](docs/DEVELOPMENT.md).
-Release output: `android/app/build/outputs/apk/release/app-release.apk`.
-Debug output: `android/app/build/outputs/apk/debug/app-debug.apk`.
+Release output: `android/app/build/outputs/apk/release/app-universal-release.apk`,
+plus `app-{arm64-v8a,armeabi-v7a,x86,x86_64}-release.apk` in the same directory.
+Debug universal output: `android/app/build/outputs/apk/debug/app-universal-debug.apk`.
+Published builds: [GitHub Releases](https://github.com/HolyDieVer/PQVault/releases).
 
-The 0.6.0 verification covers 62 Rust tests, actual host JVM/JNI smoke, and 45 unique
+The 0.6.2 verification covers 67 Rust tests, actual host JVM/JNI smoke, and 48 unique
 JVM scenarios for each debug/release classpath. Optimized APK checks cover 13 JNI
-signatures/exports, the ViewModel factory constructor, 10 explicit byte-array wipe
-paths, offline icon notices, and rejection of 4 damaged DEX variants.
+signatures/exports on every ABI, the ViewModel factory constructor, 10 explicit
+byte-array wipe paths, offline icon notices, and rejection of 4 damaged DEX variants.
+Native checks also reject 16 synthetic malformed ELF cases across the four ABIs.
 
 **Android instrumentation has only been compiled. It has not been executed on
 a device, and the optimized APK has not been run on a device.** JVM classfile
 and static DEX checks are not device execution or proof of physical erasure.
-See the [0.6.0 verification report](docs/APK_0.6.0_VERIFICATION.md).
+See the [0.6.2 release report](docs/APK_0.6.2_VERIFICATION.md).
 
 ## Repository
 
-Code quality CI: GitHub Actions runs Rust/JNI checks, Android JVM tests and lint,
-then analyzes Rust/Kotlin/Android XML with SonarQube Cloud and waits for its
-Quality Gate. One-time setup: [SonarQube Cloud](docs/SONARQUBE.md).
-Coverage reports are not configured; a passing gate is not a security audit.
+The [local SonarQube review](docs/LOCAL_SONAR_REVIEW.md) records code fixes,
+explicitly reviewed findings and the tested limits without cloud analysis.
+The earlier [cloud workflow](docs/SONARQUBE.md) is not configured and was not used
+for this release. Coverage reports are not imported; a passing gate is not a
+security audit.
 
 | Directory | Purpose |
 |---|---|

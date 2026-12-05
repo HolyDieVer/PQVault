@@ -1,5 +1,9 @@
 # PQVault
 
+> Current release: **0.6.2-prototype**. For updated universal/per-ABI APK downloads,
+> build paths and verification, see the [English README](README.md).
+> The previous overview below describes earlier prototypes.
+
 Android-first менеджер паролей с локальным Rust-ядром, собственным
 версионируемым форматом и постквантовой передачей хранилища.
 

@@ -99,6 +99,26 @@ class PasswordUiTest {
         compose.onNodeWithTag("entry-password").assert(hasText("••••••••••••••••••••"))
     }
 
+    @Test fun entryDraftSavesMetadataAndKeepsAnUnchangedPassword() = withVault { vm ->
+        val original = vm.ui.value.entries.single()
+        val draft = EntryDraft("  Updated synthetic  ", "synthetic user", "https://example.invalid", "synthetic notes", null, "steam")
+        main { vm.navigate(Screen.Edit, id); vm.saveEntry(original, draft, ByteArray(0)) }
+        val saved = runBlocking { withTimeout(30_000) { vm.ui.first { !it.busy && it.screen == Screen.Entries } } }.entries.single()
+        assertEquals(original.id, saved.id)
+        assertEquals("Updated synthetic", saved.title)
+        assertEquals(draft.username, saved.username)
+        assertEquals(draft.url, saved.url)
+        assertEquals(draft.notes, saved.notes)
+        assertEquals(draft.categoryId, saved.category)
+        assertEquals(draft.iconId, saved.iconId)
+        assertEquals(original.createdAt, saved.createdAt)
+        main { vm.navigate(Screen.Detail, id); vm.reveal(id) }
+        val revealed = runBlocking { withTimeout(10_000) { vm.ui.first { it.revealed != null } } }.revealed
+        assertEquals("hidden-ui-test-only", revealed?.toString(Charsets.UTF_8))
+        main { vm.hideSecret() }
+        assertTrue(requireNotNull(revealed).all { it == 0.toByte() })
+    }
+
     @Test fun generatorExplainsNoTypesAndLengthBelowEnabledTypeCount() = withVault { vm ->
         main { vm.navigate(Screen.Edit); vm.openGenerator() }
         compose.setContent {

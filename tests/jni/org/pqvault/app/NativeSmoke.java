@@ -39,7 +39,7 @@ public final class NativeSmoke {
         try { NativeBridge.snapshot(handle); throw new AssertionError("locked handle accepted"); }
         catch (IllegalStateException expected) { check(!expected.getMessage().contains("master"), "sanitized error"); }
         try { NativeBridge.unlock(encrypted, new byte[] {1, 2, 3}); throw new AssertionError("wrong password accepted"); }
-        catch (IllegalStateException expected) { }
+        catch (IllegalStateException expected) { /* Wrong-password rejection is expected; accepting it throws above. */ }
         long reopened = NativeBridge.unlock(encrypted, "jni-test-only-master".getBytes(StandardCharsets.UTF_8));
         check(NativeBridge.snapshot(reopened).contains("Synthetic"), "persisted reopen");
         NativeBridge.close(reopened);

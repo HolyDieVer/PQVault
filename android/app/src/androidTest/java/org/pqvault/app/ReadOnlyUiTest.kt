@@ -73,7 +73,7 @@ class ReadOnlyUiTest {
             compose.onNodeWithText("Видалити").assertIsNotEnabled()
             val password = "synthetic-rejected-change".toByteArray()
             main {
-                vm.saveEntry(entry, "Rejected", "", password, "", "", null, "steam")
+                vm.saveEntry(entry, EntryDraft("Rejected", "", "", "", null, "steam"), password)
                 vm.saveGroup(entry.category, "Rejected", "steam")
                 vm.navigate(Screen.Edit, entry.id)
             }

@@ -33,6 +33,9 @@ check, and a partial/failed write can damage the selected file.
 
 There is **no automatic rollback over unknown bytes**: third-party updates are
 left alone. Encrypted staging remains on failure and the native session locks.
+Recovery cleanup failures are reported separately after the provider write was
+verified; the saved document is not rolled back. Missing staging files are harmless,
+and a failed previous-copy cleanup leaves pending ciphertext available for recovery.
 Save recovered copy opens CreateDocument for a separate destination, exports
 pending ciphertext without a plaintext session, and then asks for its existing
 master password. Nonempty destinations refuse overwrite.

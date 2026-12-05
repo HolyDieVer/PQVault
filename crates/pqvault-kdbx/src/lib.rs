@@ -5,7 +5,7 @@ mod preflight;
 use keepass::{
     Database, DatabaseKey,
     config::{CompressionConfig, DatabaseConfig, DatabaseVersion, KdfConfig},
-    db::{EntryId, GroupId, fields},
+    db::{EntryId, EntryRef, GroupId, fields},
 };
 use pqvault_core::{Category, Entry, Vault};
 use std::{
@@ -204,18 +204,42 @@ fn project_database(db: &Database) -> Result<(Vault, Vec<Warning>), Error> {
     let mut vault = Vault::default();
     let mut warnings = vec![Warning::DatabaseMetadata, Warning::GroupMetadata];
     let root_id = db.root().id();
+    project_categories(db, &mut vault, &mut warnings)?;
+    if db.num_attachments() > 0 {
+        warn(&mut warnings, Warning::Attachments);
+    }
+    if db.meta.recyclebin_enabled == Some(true) || !db.deleted_objects.is_empty() {
+        warn(&mut warnings, Warning::RecycleBinAndDeletedObjects);
+    }
+    for source in db.iter_all_entries() {
+        vault
+            .insert(project_entry(source, root_id, &mut warnings))
+            .map_err(|_| Error::InvalidModel)?;
+    }
+    vault.entries.sort_by(|a, b| a.id.cmp(&b.id));
+    vault.categories.sort_by(|a, b| a.id.cmp(&b.id));
+    vault.validate().map_err(|_| Error::InvalidModel)?;
+    Ok((vault, warnings))
+}
+
+fn project_categories(
+    db: &Database,
+    vault: &mut Vault,
+    warnings: &mut Vec<Warning>,
+) -> Result<(), Error> {
+    let root_id = db.root().id();
     for group in db.iter_all_groups() {
         if group.id() == root_id {
             continue;
         }
         if group.parent().is_some_and(|p| p.id() != root_id) {
-            warn(&mut warnings, Warning::GroupHierarchy);
+            warn(warnings, Warning::GroupHierarchy);
         }
         if group.notes.as_ref().is_some_and(|n| !n.is_empty())
             || !group.tags.is_empty()
             || !group.custom_data.is_empty()
         {
-            warn(&mut warnings, Warning::GroupMetadata);
+            warn(warnings, Warning::GroupMetadata);
         }
         let name = if group.name.trim().is_empty() {
             "Untitled group".to_owned()
@@ -230,75 +254,66 @@ fn project_database(db: &Database) -> Result<(Vault, Vec<Warning>), Error> {
             })
             .map_err(|_| Error::InvalidModel)?;
     }
-    if db.num_attachments() > 0 {
-        warn(&mut warnings, Warning::Attachments);
+    Ok(())
+}
+
+fn project_entry(source: EntryRef<'_>, root_id: GroupId, warnings: &mut Vec<Warning>) -> Entry {
+    if source
+        .history
+        .as_ref()
+        .is_some_and(|h| !h.get_entries().is_empty())
+    {
+        warn(warnings, Warning::History);
     }
-    if db.meta.recyclebin_enabled == Some(true) || !db.deleted_objects.is_empty() {
-        warn(&mut warnings, Warning::RecycleBinAndDeletedObjects);
+    if source.fields.keys().any(|key| {
+        ![
+            fields::TITLE,
+            fields::USERNAME,
+            fields::PASSWORD,
+            fields::URL,
+            fields::NOTES,
+        ]
+        .contains(&key.as_str())
+    }) {
+        warn(warnings, Warning::CustomFields);
     }
-    for source in db.iter_all_entries() {
-        if source
-            .history
-            .as_ref()
-            .is_some_and(|h| !h.get_entries().is_empty())
-        {
-            warn(&mut warnings, Warning::History);
-        }
-        if source.fields.keys().any(|key| {
-            ![
-                fields::TITLE,
-                fields::USERNAME,
-                fields::PASSWORD,
-                fields::URL,
-                fields::NOTES,
-            ]
-            .contains(&key.as_str())
-        }) {
-            warn(&mut warnings, Warning::CustomFields);
-        }
-        // KeePass carries settings beyond the primary model even if defaults are used.
-        warn(&mut warnings, Warning::EntryMetadata);
-        let mut title = source.get_title().unwrap_or("").to_owned();
-        if title.trim().is_empty() {
-            title = "Untitled imported entry".to_owned();
-            warn(&mut warnings, Warning::MissingTitle);
-        }
-        let created = source
-            .times
-            .creation
-            .and_then(|t| u64::try_from(t.and_utc().timestamp()).ok());
-        let modified = source
-            .times
-            .last_modification
-            .and_then(|t| u64::try_from(t.and_utc().timestamp()).ok());
-        let created_at = created.unwrap_or(0);
-        let modified_at = modified.unwrap_or(created_at).max(created_at);
-        if created.is_none() || modified.is_none() || modified.is_some_and(|m| m < created_at) {
-            warn(&mut warnings, Warning::MissingOrInvalidTimestamps);
-        }
-        let parent = source.parent().id();
-        let entry = Entry {
-            id: source.id().uuid().to_string(),
-            title,
-            username: source.get_username().unwrap_or("").to_owned(),
-            password: source.get_password().unwrap_or("").to_owned(),
-            url: source.get_url().unwrap_or("").to_owned(),
-            notes: source.get(fields::NOTES).unwrap_or("").to_owned(),
-            category: if parent == root_id {
-                None
-            } else {
-                Some(parent.uuid().to_string())
-            },
-            created_at,
-            modified_at,
-            icon_id: "key".into(),
-        };
-        vault.insert(entry).map_err(|_| Error::InvalidModel)?;
+    // KeePass carries settings beyond the primary model even if defaults are used.
+    warn(warnings, Warning::EntryMetadata);
+    let mut title = source.get_title().unwrap_or("").to_owned();
+    if title.trim().is_empty() {
+        title = "Untitled imported entry".to_owned();
+        warn(warnings, Warning::MissingTitle);
     }
-    vault.entries.sort_by(|a, b| a.id.cmp(&b.id));
-    vault.categories.sort_by(|a, b| a.id.cmp(&b.id));
-    vault.validate().map_err(|_| Error::InvalidModel)?;
-    Ok((vault, warnings))
+    let created = source
+        .times
+        .creation
+        .and_then(|t| u64::try_from(t.and_utc().timestamp()).ok());
+    let modified = source
+        .times
+        .last_modification
+        .and_then(|t| u64::try_from(t.and_utc().timestamp()).ok());
+    let created_at = created.unwrap_or(0);
+    let modified_at = modified.unwrap_or(created_at).max(created_at);
+    if created.is_none() || modified.is_none() || modified.is_some_and(|m| m < created_at) {
+        warn(warnings, Warning::MissingOrInvalidTimestamps);
+    }
+    let parent = source.parent().id();
+    Entry {
+        id: source.id().uuid().to_string(),
+        title,
+        username: source.get_username().unwrap_or("").to_owned(),
+        password: source.get_password().unwrap_or("").to_owned(),
+        url: source.get_url().unwrap_or("").to_owned(),
+        notes: source.get(fields::NOTES).unwrap_or("").to_owned(),
+        category: if parent == root_id {
+            None
+        } else {
+            Some(parent.uuid().to_string())
+        },
+        created_at,
+        modified_at,
+        icon_id: "key".into(),
+    }
 }
 
 /// Export uses established KeePass ciphers but requires acknowledgement of the upstream writer status.
@@ -417,4 +432,59 @@ fn save_database(db: &Database, password: &[u8]) -> Result<Vec<u8>, Error> {
         return Err(Error::ResourceLimit);
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projection_keeps_nested_categories_and_warns_on_normalized_entries() {
+        let mut db = Database::new();
+        let nested_id = {
+            let mut root = db.root_mut();
+            let mut parent = root.add_group();
+            parent.name = "Synthetic parent".into();
+            let mut nested = parent.add_group();
+            nested.name = " ".into();
+            let mut entry = nested.add_entry();
+            entry.set_unprotected(fields::TITLE, " ");
+            entry.set_unprotected("Synthetic custom field", "synthetic");
+            entry.times.creation = chrono::DateTime::from_timestamp(100, 0).map(|t| t.naive_utc());
+            entry.times.last_modification =
+                chrono::DateTime::from_timestamp(99, 0).map(|t| t.naive_utc());
+            nested.id()
+        };
+        {
+            let mut root = db.root_mut();
+            let mut entry = root.add_entry();
+            entry.times.creation = chrono::DateTime::from_timestamp(-1, 0).map(|t| t.naive_utc());
+            entry.times.last_modification = None;
+        }
+        let (vault, warnings) = project_database(&db).unwrap();
+        assert_eq!(vault.categories.len(), 2);
+        let category = vault
+            .categories
+            .iter()
+            .find(|c| c.id == nested_id.uuid().to_string())
+            .unwrap();
+        assert_eq!(category.name, "Untitled group");
+        let nested = vault.entries.iter().find(|e| e.category.is_some()).unwrap();
+        assert_eq!(nested.category.as_deref(), Some(category.id.as_str()));
+        assert_eq!((nested.created_at, nested.modified_at), (100, 100));
+        let root = vault.entries.iter().find(|e| e.category.is_none()).unwrap();
+        assert_eq!((root.created_at, root.modified_at), (0, 0));
+        assert_eq!(root.title, "Untitled imported entry");
+        for warning in [
+            Warning::GroupHierarchy,
+            Warning::GroupMetadata,
+            Warning::CustomFields,
+            Warning::EntryMetadata,
+            Warning::MissingTitle,
+            Warning::MissingOrInvalidTimestamps,
+        ] {
+            assert_eq!(warnings.iter().filter(|&&w| w == warning).count(), 1);
+        }
+        vault.validate().unwrap();
+    }
 }

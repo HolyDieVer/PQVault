@@ -61,8 +61,12 @@ class VaultFileStorage(private val documents: DocumentIo, private val recovery: 
             throw IOException("Document save failed; encrypted recovery retained", error)
         }
         expected[location.id] = digest(encrypted)
-        recoveryFile(location, "previous").delete()
-        recoveryFile(location, "pending").delete()
+        try {
+            Files.deleteIfExists(recoveryFile(location, "previous").toPath())
+            Files.deleteIfExists(recoveryFile(location, "pending").toPath())
+        } catch (error: IOException) {
+            throw IOException("Vault saved; encrypted recovery cleanup failed", error)
+        }
     }
 
     fun hasRecovery(location: VaultLocation): Boolean = recoveryFile(location, "pending").isFile
