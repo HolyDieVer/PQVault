@@ -1,0 +1,75 @@
+{
+  "verified_on": "2026-12-06",
+  "scope": "Only Kotlin Android and Compose plugin marker POMs at pinned version 2.1.20. Maven Central and Gradle Plugin Portal publish different POM bytes pointing to the same exact Kotlin implementation dependency.",
+  "verification": "Downloaded each POM over HTTPS from the named registry, checked its published SHA-1, calculated the trusted SHA-256, and parsed groupId, artifactId, version, packaging and the sole dependency. Maven Central hashes match the pre-existing pins. Portal markers contain no parent, repositories, plugin repositories, build or profiles.",
+  "markers": [
+    {
+      "plugin": "org.jetbrains.kotlin.android",
+      "artifact": "org.jetbrains.kotlin.android.gradle.plugin",
+      "version": "2.1.20",
+      "variants": {
+        "Maven Central": {
+          "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/android/org.jetbrains.kotlin.android.gradle.plugin/2.1.20/org.jetbrains.kotlin.android.gradle.plugin-2.1.20.pom",
+          "bytes": 1413,
+          "sha256": "257be484f06af3ea02181c956c1f34a84f8993ca986897270a6f64c98270cb82",
+          "dependencies": [
+            [
+              "org.jetbrains.kotlin",
+              "kotlin-gradle-plugin",
+              "2.1.20"
+            ]
+          ],
+          "published_sha1_matches": true,
+          "matches_existing_pinned_sha256": true
+        },
+        "Gradle Plugin Portal": {
+          "url": "https://plugins.gradle.org/m2/org/jetbrains/kotlin/android/org.jetbrains.kotlin.android.gradle.plugin/2.1.20/org.jetbrains.kotlin.android.gradle.plugin-2.1.20.pom",
+          "bytes": 681,
+          "sha256": "c967697eb83205c45153c86d79a662f1c4b66a01cdee9f7fdd07bb934029a135",
+          "dependencies": [
+            [
+              "org.jetbrains.kotlin",
+              "kotlin-gradle-plugin",
+              "2.1.20"
+            ]
+          ],
+          "published_sha1_matches": true
+        }
+      }
+    },
+    {
+      "plugin": "org.jetbrains.kotlin.plugin.compose",
+      "artifact": "org.jetbrains.kotlin.plugin.compose.gradle.plugin",
+      "version": "2.1.20",
+      "variants": {
+        "Maven Central": {
+          "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.1.20/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.1.20.pom",
+          "bytes": 1455,
+          "sha256": "5cf19d9507c9f18598b53803821990d6df357e2eca83e31871e4d5009212cff7",
+          "dependencies": [
+            [
+              "org.jetbrains.kotlin",
+              "compose-compiler-gradle-plugin",
+              "2.1.20"
+            ]
+          ],
+          "published_sha1_matches": true,
+          "matches_existing_pinned_sha256": true
+        },
+        "Gradle Plugin Portal": {
+          "url": "https://plugins.gradle.org/m2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.1.20/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.1.20.pom",
+          "bytes": 705,
+          "sha256": "93d752c5314ed1f65e303531f41aa8f2a4c1b6221173d15ed8037cf31f6f4482",
+          "dependencies": [
+            [
+              "org.jetbrains.kotlin",
+              "compose-compiler-gradle-plugin",
+              "2.1.20"
+            ]
+          ],
+          "published_sha1_matches": true
+        }
+      }
+    }
+  ]
+}
