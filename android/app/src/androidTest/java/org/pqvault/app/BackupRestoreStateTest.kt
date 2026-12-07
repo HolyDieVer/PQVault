@@ -17,7 +17,6 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
@@ -103,13 +102,12 @@ class BackupRestoreStateTest {
         } finally { main { vm.lock() }; directory.deleteRecursively() }
     }
 
-    @Test fun lateNativeBackupPreparationCannotLaunchPickerOrRestoreStateAfterLock() {
+    @Test fun lateNativeSaveCannotWriteTheFileOrRestoreStateAfterLock() {
         val directory = directory()
         val before = original(directory)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val returned = AtomicReference<ByteArray>()
-        val picked = AtomicBoolean(false)
         val vm = VaultViewModel(FixtureApplication(context, directory), persistenceNative = VaultPersistenceNative {
             val bytes = NativeBridge.save(it)
             returned.set(bytes); entered.countDown()
@@ -118,44 +116,49 @@ class BackupRestoreStateTest {
         })
         try {
             unlockOriginal(vm)
-            main { vm.prepareBackup { picked.set(true) } }
+            main { vm.saveEntry(null, EntryDraft("Late synthetic", "", "", "", null, "key"), "late-test-only".toByteArray()) }
             assertTrue(entered.await(10, TimeUnit.SECONDS))
             main { vm.lock() }
             release.countDown()
             runBlocking { withTimeout(10_000) { while (returned.get().any { it != 0.toByte() }) delay(10) } }
-            assertFalse(picked.get())
-            assertFalse(vm.ui.value.hasBackupSnapshot)
             assertEquals(Screen.Unlock, vm.ui.value.screen)
             assertArrayEquals(before, File(directory, "vault.pqv").readBytes())
         } finally { release.countDown(); main { vm.lock() }; directory.deleteRecursively() }
     }
 
-    @Test fun preparedCiphertextExportsAfterBackgroundLockAndReopensOnAnIndependentSession() {
+    @Test fun pendingRecoveryExportsAfterBackgroundLockAndReopensOnAnIndependentSession() {
         val directory = directory()
         val before = original(directory)
-        val vm = VaultViewModel(FixtureApplication(context, directory))
+        val app = FixtureApplication(context, directory)
+        val vm = VaultViewModel(app)
         val owner = Any()
         try {
             unlockOriginal(vm)
-            val ready = CountDownLatch(1)
-            main { vm.prepareBackup { ready.countDown() } }
-            assertTrue(ready.await(10, TimeUnit.SECONDS))
-            assertEquals(Screen.Unlock, vm.ui.value.screen)
-            assertTrue(vm.ui.value.hasBackupSnapshot)
-            main { vm.onBackground(owner); vm.onForeground(owner) }
+            val documents = AndroidDocumentIo(app)
+            val source = documents.legacyLocation()!!
+            val recovery = VaultFileStorage(documents, File(directory, "vault-recovery"))
+            recovery.open(source)
+            val changed = before.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+            File(directory, "vault.pqv").writeBytes(changed)
+            assertThrows(Exception::class.java) { recovery.save(source, before) }
+            main { vm.lock(); vm.onBackground(owner); vm.onForeground(owner) }
+            assertTrue(vm.ui.value.hasRecovery)
             val denied = Uri.parse("content://org.pqvault.app.test.backup/denied-${System.nanoTime()}")
-            main { vm.exportBackup(denied) }
+            main { vm.exportRecovery(denied) }
             awaitState(vm) { !it.busy && it.error != null }
-            assertTrue(vm.ui.value.hasBackupSnapshot)
+            assertTrue(recovery.hasRecovery(source))
             val target = Uri.parse("content://org.pqvault.app.test.backup/export-${System.nanoTime()}")
-            main { vm.exportBackup(target) }
-            awaitState(vm) { !it.busy && !it.hasBackupSnapshot }
+            main { vm.exportRecovery(target) }
+            awaitState(vm) { !it.busy && it.notice != null }
             val bytes = context.contentResolver.openInputStream(target)!!.use { it.readBytes() }
             val independent = NativeBridge.unlock(bytes, "original-test-only".toByteArray())
             try { assertTrue(NativeBridge.snapshot(independent).contains("Original synthetic")) }
             finally { NativeBridge.close(independent) }
+            assertTrue(vm.ui.value.canReturnToCurrent)
+            main { vm.returnToCurrent() }
             assertEquals("База попередньої версії", vm.ui.value.fileName)
-            assertArrayEquals(before, File(directory, "vault.pqv").readBytes())
+            assertArrayEquals(changed, File(directory, "vault.pqv").readBytes())
+            assertTrue(recovery.hasRecovery(source))
         } finally { main { vm.lock() }; directory.deleteRecursively() }
     }
 }

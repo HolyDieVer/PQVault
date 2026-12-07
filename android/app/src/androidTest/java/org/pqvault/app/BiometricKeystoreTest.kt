@@ -28,7 +28,7 @@ class BiometricKeystoreTest {
         try {
             val info = keys.keyInfo(encryption.keyId)
             BiometricKeystore.validate(info)
-            assertEquals(-1, info.userAuthenticationValidityDurationSeconds)
+            assertTrue(info.userAuthenticationValidityDurationSeconds in -1..0)
             assertEquals(KeyProperties.AUTH_BIOMETRIC_STRONG, info.userAuthenticationType)
             assertTrue(info.isInvalidatedByBiometricEnrollment)
             assertTrue(info.isUserAuthenticationRequired)

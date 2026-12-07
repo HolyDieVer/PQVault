@@ -83,13 +83,8 @@ class VaultFileStorage(private val documents: DocumentIo, private val recovery: 
     fun exportRecovery(source: VaultLocation, destination: VaultLocation, continueOperation: () -> Boolean = { true }) {
         val bytes = recoveryFile(source, "pending").inputStream().use(::readBounded)
         validate(bytes)
-        exportBackup(source, destination, bytes, continueOperation)
-    }
-
-    /** Export an already encrypted, fixed snapshot; never write or reread the source. */
-    fun exportBackup(source: VaultLocation, destination: VaultLocation, encrypted: ByteArray, continueOperation: () -> Boolean = { true }) {
-        check(source.id != destination.id) { "Choose a separate backup document" }
-        create(destination, encrypted, continueOperation)
+        check(source.id != destination.id) { "Choose a separate recovery document" }
+        create(destination, bytes, continueOperation)
     }
 
     private fun recoveryFile(location: VaultLocation, version: String): File {

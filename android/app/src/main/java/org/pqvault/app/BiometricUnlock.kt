@@ -35,6 +35,9 @@ class BiometricUnlock(
     private val cleanup: java.util.concurrent.Executor = BiometricPlatformWork.executor,
 ) {
     class Request internal constructor(val id: String, internal val current: () -> Boolean, internal var password: ByteArray?) {
+        val enrolling = password != null
+        @Volatile var stage = BiometricStage.FileRead
+            internal set
         internal var material: ByteArray? = null
         internal var cipher: Cipher? = null
         internal var data: ByteArray? = null
@@ -74,17 +77,20 @@ class BiometricUnlock(
             request.password ?: error("Fresh master required")
         }
         // Native and Keystore work must never prevent cancellation from wiping owned inputs.
+        request.stage = BiometricStage.MasterVerification
         val material = try { native.enroll(handle, data, password) }
         finally { synchronized(guard) { password.fill(0); if (request.password === password) request.password = null } }
         var encryption: BiometricEncryption? = null
         var keyOwned = false
         try {
+            request.stage = BiometricStage.MaterialValidation
             val context = synchronized(guard) {
                 requireCurrent(request)
                 request.material = material
                 require(data.size >= 48)
                 data.copyOfRange(0, 48).also { BiometricSlot.validateMaterial(material, it) }
             }
+            request.stage = BiometricStage.KeyGeneration
             val created = keys.create() // Only after complete fresh native master/file/handle proof.
             encryption = created
             synchronized(guard) {
@@ -93,7 +99,6 @@ class BiometricUnlock(
                 keyOwned = true
             }
             val header = BiometricSlot.header(created.keyId, context, created.cipher.iv)
-            created.cipher.updateAAD(BiometricSlot.aad(header))
             return synchronized(guard) {
                 requireCurrent(request)
                 request.header = header; request.cipher = created.cipher
@@ -110,11 +115,13 @@ class BiometricUnlock(
 
     fun prepareUnlock(request: Request, data: ByteArray): Cipher {
         synchronized(guard) { claimPreparation(request); check(request.password == null) }
-        val slot = slots.read(request.id) ?: error("Master required")
+        request.stage = BiometricStage.SlotRead
+        val slot = slots.read(request.id) ?: throw BiometricFailure(BiometricStage.SlotRead, BiometricProblem.MissingKey)
+        request.stage = BiometricStage.ContextValidation
         require(data.size >= 48 && slot.context.contentEquals(data.copyOfRange(0, 48)))
         synchronized(guard) { requireCurrent(request) }
+        request.stage = BiometricStage.CipherInit
         val cipher = keys.decrypt(slot) // Blocking lookup/init is outside the cancellation guard.
-        cipher.updateAAD(BiometricSlot.aad(slot.header))
         return synchronized(guard) {
             requireCurrent(request)
             request.data = data; request.slot = slot; request.cipher = cipher
@@ -136,6 +143,12 @@ class BiometricUnlock(
         }
         val material = operation.second
         val encrypted = try {
+            // AndroidKeyStore updateAad requires the per-use auth token, just like doFinal.
+            // Before prompt success it can cache a missing-auth error and poison the Cipher.
+            request.stage = BiometricStage.Aad
+            operation.first.updateAAD(BiometricSlot.aad(operation.third))
+            synchronized(guard) { requireCurrent(request) }
+            request.stage = BiometricStage.Encrypt
             val ciphertext = operation.first.doFinal(material)
             require(ciphertext.size == 112)
             synchronized(guard) { requireCurrent(request) }
@@ -143,6 +156,7 @@ class BiometricUnlock(
         } finally {
             synchronized(guard) { material.fill(0); if (request.material === material) request.material = null }
         }
+        request.stage = BiometricStage.SlotWrite
         val staging = slots.stage(request.id, encrypted)
         try {
             val prior = runCatching { slots.read(request.id)?.keyId }.getOrNull()
@@ -162,6 +176,10 @@ class BiometricUnlock(
         }
         // A provider can return plaintext after cancellation. Adopt only while current;
         // otherwise wipe that returned original array immediately, before native use.
+        request.stage = BiometricStage.Aad
+        operation.first.updateAAD(BiometricSlot.aad(operation.second.header))
+        synchronized(guard) { requireCurrent(request) }
+        request.stage = BiometricStage.Decrypt
         val material = operation.first.doFinal(operation.second.ciphertext)
         var opened = 0L
         try {
@@ -171,6 +189,7 @@ class BiometricUnlock(
                 BiometricSlot.validateMaterial(material, operation.second.context)
             }
             synchronized(guard) { requireCurrent(request) }
+            request.stage = BiometricStage.NativeOpen
             opened = native.unlock(operation.third, material)
             synchronized(guard) { requireCurrent(request); check(opened > 0) }
             return opened

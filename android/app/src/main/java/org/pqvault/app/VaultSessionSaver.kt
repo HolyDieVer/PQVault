@@ -4,7 +4,7 @@ package org.pqvault.app
 class VaultSessionSaver(private val lease: NativeSessionLease, private val native: VaultPersistenceNative) {
     private fun active(handle: Long, epoch: Long) = lease.epoch() == epoch && lease.current() == handle && handle > 0L
 
-    fun snapshot(handle: Long, epoch: Long): ByteArray {
+    private fun snapshot(handle: Long, epoch: Long): ByteArray {
         check(active(handle, epoch)) { "Session invalidated" }
         val encrypted = native.save(handle)
         if (!active(handle, epoch)) {

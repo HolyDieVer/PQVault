@@ -82,9 +82,13 @@ class BiometricUnlockTest {
     }
 
     /** Real JCE GCM result, paused inside the Cipher provider before returning it. */
-    private class PausingSpi(val delegate: Cipher) : CipherSpi() {
+    private class PausingSpi(val delegate: Cipher, private val authBound: Boolean = false,
+        private val pause: Boolean = true, private val pauseAad: Boolean = false) : CipherSpi() {
         val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        val aadEntered = CountDownLatch(1); val aadRelease = CountDownLatch(1)
         val output = AtomicReference<ByteArray?>()
+        var authenticated = false
+        private var poisoned = false
         override fun engineSetMode(mode: String) = Unit
         override fun engineSetPadding(padding: String) = Unit
         override fun engineGetBlockSize() = delegate.blockSize
@@ -97,11 +101,17 @@ class BiometricUnlockTest {
         override fun engineUpdate(input: ByteArray, inputOffset: Int, inputLen: Int): ByteArray? = delegate.update(input, inputOffset, inputLen)
         override fun engineUpdate(input: ByteArray, inputOffset: Int, inputLen: Int, output: ByteArray, outputOffset: Int) =
             delegate.update(input, inputOffset, inputLen, output, outputOffset)
-        override fun engineUpdateAAD(input: ByteArray, inputOffset: Int, inputLen: Int) = delegate.updateAAD(input, inputOffset, inputLen)
+        override fun engineUpdateAAD(input: ByteArray, inputOffset: Int, inputLen: Int) {
+            // AndroidKeyStore caches updateAad's missing-auth error until doFinal.
+            if (authBound && !authenticated) { poisoned = true; return }
+            if (pauseAad) { aadEntered.countDown(); check(aadRelease.await(10, TimeUnit.SECONDS)) }
+            delegate.updateAAD(input, inputOffset, inputLen)
+        }
         override fun engineDoFinal(input: ByteArray, inputOffset: Int, inputLen: Int): ByteArray {
+            check(!poisoned && (!authBound || authenticated)) { "Synthetic auth-bound operation rejected" }
             val result = delegate.doFinal(input, inputOffset, inputLen)
             output.set(result); entered.countDown()
-            check(release.await(10, TimeUnit.SECONDS))
+            if (pause) check(release.await(10, TimeUnit.SECONDS))
             return result
         }
         override fun engineDoFinal(input: ByteArray, inputOffset: Int, inputLen: Int, output: ByteArray, outputOffset: Int): Int {
@@ -114,6 +124,92 @@ class BiometricUnlockTest {
     private class PausingCipher(spi: PausingSpi, mode: Int) : Cipher(spi,
         object : Provider("PQVaultTest", 1.0, "Synthetic pausing JCE wrapper") {}, "AES/GCM/NoPadding") {
         init { init(mode, SecretKeySpec(ByteArray(32), "AES")) }
+    }
+
+    @Test fun enrollmentDefersAuthBoundAadUntilAfterThePromptAuthorizesTheOriginalCipher() {
+        val f = Fixture(); lateinit var spi: PausingSpi
+        val keys = object : BiometricKeys by f.keys {
+            override fun create(): BiometricEncryption {
+                val encryption = f.keys.create()
+                spi = PausingSpi(encryption.cipher, authBound = true, pause = false)
+                return BiometricEncryption(encryption.keyId, PausingCipher(spi, Cipher.ENCRYPT_MODE))
+            }
+        }
+        val controller = BiometricUnlock(f.storage, keys, f.native, java.util.concurrent.Executor { it.run() })
+        val request = controller.begin("content://vault/1", byteArrayOf(7)) { true }
+        try {
+            val original = controller.prepareEnrollment(request, 3, f.context)
+            spi.authenticated = true // The platform token arrives only with prompt success.
+            assertTrue(controller.completeEnrollment(request, original))
+            assertEquals(204, f.storage.read("content://vault/1")!!.encode().size)
+            assertTrue(f.bytes.all { it == 0.toByte() })
+        } finally { controller.finish(request); f.clean() }
+    }
+
+    @Test fun unlockDefersAuthBoundAadUntilAfterThePromptAuthorizesTheOriginalCipher() {
+        val f = Fixture(); lateinit var spi: PausingSpi
+        f.enroll()
+        val keys = object : BiometricKeys by f.keys {
+            override fun decrypt(slot: BiometricSlot): Cipher {
+                spi = PausingSpi(f.keys.decrypt(slot), authBound = true, pause = false)
+                return PausingCipher(spi, Cipher.DECRYPT_MODE)
+            }
+        }
+        val controller = BiometricUnlock(f.storage, keys, f.native, java.util.concurrent.Executor { it.run() })
+        val request = controller.begin("content://vault/1") { true }
+        try {
+            val original = controller.prepareUnlock(request, f.context)
+            spi.authenticated = true
+            assertEquals(7L, controller.completeUnlock(request, original))
+            assertEquals(1, f.native.opens)
+            assertTrue(f.bytes.all { it == 0.toByte() })
+        } finally { controller.finish(request); f.clean() }
+    }
+
+    @Test fun blockingPostAuthAadCannotDelayCancellationWipeOrReachDoFinal() {
+        for (enrolling in listOf(true, false)) {
+            val f = Fixture(); lateinit var spi: PausingSpi
+            if (!enrolling) f.enroll()
+            val keys = object : BiometricKeys by f.keys {
+                override fun create(): BiometricEncryption {
+                    val encryption = f.keys.create()
+                    spi = PausingSpi(encryption.cipher, authBound = true, pause = false, pauseAad = true)
+                    return BiometricEncryption(encryption.keyId, PausingCipher(spi, Cipher.ENCRYPT_MODE))
+                }
+                override fun decrypt(slot: BiometricSlot): Cipher {
+                    spi = PausingSpi(f.keys.decrypt(slot), authBound = true, pause = false, pauseAad = true)
+                    return PausingCipher(spi, Cipher.DECRYPT_MODE)
+                }
+            }
+            val controller = BiometricUnlock(f.storage, keys, f.native)
+            val before = f.storage.read("content://vault/1")?.encode()
+            val request = controller.begin("content://vault/1", if (enrolling) byteArrayOf(7) else null) { true }
+            val cipher = if (enrolling) controller.prepareEnrollment(request, 3, f.context)
+                else controller.prepareUnlock(request, f.context)
+            spi.authenticated = true
+            val failure = AtomicReference<Throwable?>(); val cancelled = CountDownLatch(1)
+            val worker = thread(isDaemon = true) {
+                try {
+                    if (enrolling) controller.completeEnrollment(request, cipher)
+                    else controller.completeUnlock(request, cipher)
+                } catch (error: Throwable) { failure.set(error) }
+            }
+            var canceller: Thread? = null
+            try {
+                assertTrue(spi.aadEntered.await(5, TimeUnit.SECONDS))
+                canceller = thread(isDaemon = true) { controller.cancel(); cancelled.countDown() }
+                assertTrue("Cancellation waited for auth-bound AAD", cancelled.await(1, TimeUnit.SECONDS))
+                assertTrue(f.bytes.all { it == 0.toByte() })
+                spi.aadRelease.countDown(); worker.join(5000)
+                assertFalse(worker.isAlive); assertNotNull(failure.get())
+                assertNull("A stale operation reached doFinal", spi.output.get())
+                assertEquals(0, f.native.opens)
+                assertArrayEquals(before, f.storage.read("content://vault/1")?.encode())
+            } finally {
+                spi.aadRelease.countDown(); worker.join(5000); canceller?.join(5000)
+                controller.finish(request); f.clean()
+            }
+        }
     }
 
     @Test fun exactLayoutAadAndMaterialAreAuthenticated() {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import androidx.annotation.RequiresApi
 import java.security.KeyStore
@@ -22,6 +23,7 @@ class BiometricKeystore : BiometricKeys {
         val alias = alias(id)
         val store = store()
         check(!store.containsAlias(alias))
+        var stage = BiometricStage.KeyGeneration
         try {
             val key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).apply {
                 init(KeyGenParameterSpec.Builder(alias, PURPOSES)
@@ -34,16 +36,24 @@ class BiometricKeystore : BiometricKeys {
                     .setInvalidatedByBiometricEnrollment(true)
                     .build())
             }.generateKey()
+            stage = BiometricStage.KeyPolicy
             validate(keyInfo(key))
+            stage = BiometricStage.CipherInit
             val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }
             require(cipher.iv.size == 12)
             return BiometricEncryption(id, cipher)
-        } catch (error: Exception) { runCatching { store.deleteEntry(alias) }; throw error }
+        } catch (error: Exception) { runCatching { store.deleteEntry(alias) }; throw failure(stage, error) }
     }
     override fun decrypt(slot: BiometricSlot): Cipher {
-        val key = store().getKey(alias(slot.keyId), null) as? SecretKey ?: error("Biometric key missing; master required")
-        validate(keyInfo(key))
-        return Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, slot.iv)) }
+        var stage = BiometricStage.CipherInit
+        try {
+            val key = store().getKey(alias(slot.keyId), null) as? SecretKey
+                ?: throw BiometricFailure(stage, BiometricProblem.MissingKey)
+            stage = BiometricStage.KeyPolicy
+            validate(keyInfo(key))
+            stage = BiometricStage.CipherInit
+            return Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, slot.iv)) }
+        } catch (error: Exception) { throw failure(stage, error) }
     }
     override fun delete(id: ByteArray) = store().deleteEntry(alias(id))
 
@@ -64,13 +74,18 @@ class BiometricKeystore : BiometricKeys {
                 ?.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
         }.getOrDefault(false)
         internal fun validate(info: KeyInfo) {
-            require(info.keySize == 256 && info.purposes == PURPOSES)
-            require(info.blockModes.contentEquals(arrayOf(KeyProperties.BLOCK_MODE_GCM)))
-            require(info.encryptionPaddings.contentEquals(arrayOf(KeyProperties.ENCRYPTION_PADDING_NONE)))
-            require(info.isUserAuthenticationRequired && info.userAuthenticationType == KeyProperties.AUTH_BIOMETRIC_STRONG)
-            // Builder timeout 0 means per-use; Android KeyInfo exposes that policy as -1.
-            require(info.userAuthenticationValidityDurationSeconds == -1 && info.isInvalidatedByBiometricEnrollment)
-            require(!info.isUserAuthenticationValidWhileOnBody)
+            val policy = policy(info)
+            try { policy.validate() }
+            catch (error: IllegalArgumentException) {
+                throw BiometricFailure(BiometricStage.KeyPolicy, BiometricProblem.Policy, error, policy = policy)
+            }
         }
+        internal fun policy(info: KeyInfo) = BiometricKeyPolicy(info.keySize, info.purposes,
+            info.blockModes.toList(), info.encryptionPaddings.toList(), info.isUserAuthenticationRequired,
+            info.userAuthenticationType, info.userAuthenticationValidityDurationSeconds,
+            info.isInvalidatedByBiometricEnrollment, info.isUserAuthenticationValidWhileOnBody)
+        private fun failure(stage: BiometricStage, error: Exception) = if (error is KeyPermanentlyInvalidatedException)
+            BiometricFailure(stage, BiometricProblem.InvalidatedKey, error)
+        else BiometricFailure.at(stage, error)
     }
 }

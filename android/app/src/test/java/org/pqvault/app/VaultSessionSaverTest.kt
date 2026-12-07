@@ -55,7 +55,7 @@ class VaultSessionSaverTest {
         } finally { release.countDown(); worker.join(10_000); runCatching { NativeBridge.close(handle) } }
     }
 
-    @Test fun graceRejectsOldBackupPreparationButAFreshEpochCanStillSave() {
+    @Test fun graceRejectsOldSaveButAFreshEpochCanStillPersist() {
         val lease = NativeSessionLease()
         val handle = NativeBridge.create("grace-test-only".toByteArray())
         val epoch = lease.epoch()
@@ -65,11 +65,17 @@ class VaultSessionSaverTest {
             lease.invalidatePending()
             bytes
         })
+        val baseline = NativeBridge.save(handle)
+        val source = temp.newFile("grace-source.pqv").apply { writeBytes(baseline) }
+        val location = VaultLocation(source.path, source.name)
+        val files = VaultFileStorage(DiskIo, temp.newFolder("grace-recovery"))
+        files.open(location)
         try {
-            assertThrows(Exception::class.java) { saver.snapshot(handle, epoch) }
+            assertThrows(Exception::class.java) { saver.persist(handle, epoch, files, location) }
             assertEquals(handle, lease.current())
-            val fresh = VaultSessionSaver(lease, jniVaultPersistenceNative).snapshot(handle, lease.epoch())
-            val reopened = NativeBridge.unlock(fresh, "grace-test-only".toByteArray())
+            assertArrayEquals(baseline, source.readBytes())
+            VaultSessionSaver(lease, jniVaultPersistenceNative).persist(handle, lease.epoch(), files, location)
+            val reopened = NativeBridge.unlock(source.readBytes(), "grace-test-only".toByteArray())
             NativeBridge.close(reopened)
         } finally { NativeBridge.close(lease.lock()) }
     }

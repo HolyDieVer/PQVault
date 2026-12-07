@@ -58,9 +58,6 @@ class MainActivity : ComponentActivity() {
     private val recoveryDocument = registerForActivityResult(ActivityResultContracts.CreateDocument(VAULT_MIME_TYPE)) { uri ->
         documentResult { uri?.let { vault.exportRecovery(it) } }
     }
-    private val backupDocument = registerForActivityResult(ActivityResultContracts.CreateDocument(VAULT_MIME_TYPE)) { uri ->
-        documentResult { if (uri != null) vault.exportBackup(uri) else vault.cancelBackup() }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,9 +82,7 @@ class MainActivity : ComponentActivity() {
                     VaultApp(state, vault,
                         onCreate = { vault.returnToFiles(); createDocument.launch("PQVault.pqv") },
                         onOpen = { vault.lock(); openDocument.launch(arrayOf("*/*")) },
-                        onRecovery = { recoveryDocument.launch("PQVault-recovered.pqv") },
-                        onBackup = { vault.prepareBackup { backupDocument.launch("PQVault-backup.pqv") } },
-                        onRetryBackup = { backupDocument.launch("PQVault-backup.pqv") })
+                        onRecovery = { recoveryDocument.launch("PQVault-recovered.pqv") })
                 }
             }
         }
@@ -114,8 +109,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-internal fun VaultApp(state: VaultUiState, vault: VaultViewModel, onCreate: () -> Unit, onOpen: () -> Unit, onRecovery: () -> Unit,
-    onBackup: () -> Unit = {}, onRetryBackup: () -> Unit = {}) {
+internal fun VaultApp(state: VaultUiState, vault: VaultViewModel, onCreate: () -> Unit, onOpen: () -> Unit, onRecovery: () -> Unit) {
     BackHandler(enabled = state.screen != Screen.Files) {
         if (state.generatorOpen) vault.closeGenerator() else when (state.screen) {
             Screen.Unlock -> vault.returnToFiles()
@@ -125,7 +119,7 @@ internal fun VaultApp(state: VaultUiState, vault: VaultViewModel, onCreate: () -
     }
     if (state.screen == Screen.Files) { FilesScreen(state, vault, onCreate, onOpen); return }
     if (state.screen == Screen.Unlock) {
-        key(state.inputRevision) { UnlockScreen(state, vault, onRecovery, onRetryBackup) }
+        key(state.inputRevision) { UnlockScreen(state, vault, onRecovery) }
         return
     }
     val selected = state.entries.find { it.id == state.selected }
@@ -167,7 +161,7 @@ internal fun VaultApp(state: VaultUiState, vault: VaultViewModel, onCreate: () -
                     Screen.Detail -> selected?.let { DetailScreen(it, state, vault) }
                     Screen.Edit -> EditScreen(selected, state, vault)
                     Screen.GroupEdit -> GroupEditScreen(state, vault)
-                    Screen.Settings -> SettingsScreen(state, vault, onBackup)
+                    Screen.Settings -> SettingsScreen(state, vault)
                     Screen.Unlock, Screen.Files -> Unit
                 }
             }
@@ -190,7 +184,7 @@ private fun FilesScreen(state: VaultUiState, vault: VaultViewModel, onCreate: ()
         OutlinedButton(onClick = onOpen, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Відкрити файл") }
         if (state.canReturnToCurrent) TextButton(onClick = vault::returnToCurrent, enabled = !state.busy,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Повернутися до поточної бази") }
-        Text("Резервну копію відкривайте через «Відкрити файл». Для відновлення на іншому пристрої потрібні незалежна копія .pqv і майстер-пароль. Копія лише на цьому телефоні не захищає від його втрати. Забутий майстер-пароль відновити неможливо.",
+        Text("Для іншого пристрою збережіть копію .pqv і майстер-пароль.",
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
         if (state.hasLegacy) TextButton(onClick = { vault.selectLegacy() }, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Відкрити базу попередньої версії") }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 16.dp)) }
@@ -201,7 +195,7 @@ private fun FilesScreen(state: VaultUiState, vault: VaultViewModel, onCreate: ()
 }
 
 @Composable
-private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel, onRecovery: () -> Unit, onRetryBackup: () -> Unit) {
+private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel, onRecovery: () -> Unit) {
     // Deliberately remember, never rememberSaveable: no secrets in saved-state bundles.
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
@@ -235,19 +229,15 @@ private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel, onRecovery:
         }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 16.dp)) }
         state.notice?.let { Text(it, modifier = Modifier.padding(top = 16.dp)) }
-        state.backupTime?.let { Text("Стан копії: ${DateFormat.getDateTimeInstance().format(Date(it))}. Незбережене введення редактора не включено.",
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp)) }
         Spacer(Modifier.height(24.dp))
         Button(onClick = { val bytes = password.toByteArray(Charsets.UTF_8); password = ""; confirmation = ""; vault.unlock(bytes) },
             enabled = canSubmit, modifier = Modifier.heightIn(min = 48.dp).animateContentSize(tween(160))) {
             Text(if (state.busy) "Відкриваємо…" else if (state.hasVault) "Розблокувати" else "Створити базу")
         }
         if (state.hasRecovery) OutlinedButton(onClick = onRecovery, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Зберегти відновлену копію") }
-        if (state.hasBackupSnapshot) OutlinedButton(onClick = onRetryBackup, enabled = !state.busy,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Обрати місце для копії") }
         if (state.canReturnToCurrent) TextButton(onClick = { password = ""; confirmation = ""; vault.returnToCurrent() }, enabled = !state.busy,
             modifier = Modifier.heightIn(min = 48.dp)) { Text("Повернутися до поточної бази") }
-        if (state.canReturnToCurrent) Text("Обраний файл буде поточною базою лише після успішної перевірки майстер-паролем. Попередній файл не перезаписується.", style = MaterialTheme.typography.bodySmall)
+        if (state.canReturnToCurrent) Text("Попередня база залишається доступною.", style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = { vault.returnToFiles() }, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Обрати інший файл") }
         Spacer(Modifier.height(24.dp))
         Text(PROTOTYPE_NOTICE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -332,7 +322,7 @@ internal fun EditScreen(entry: EntryView?, state: VaultUiState, vault: VaultView
 }
 
 @Composable
-private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel, onBackup: () -> Unit) {
+private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel) {
     var timeout by remember(state.autoLockSeconds) { mutableStateOf(state.autoLockSeconds.toString()) }
     val seconds = AutoLockSettings.parseSeconds(timeout)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -355,13 +345,6 @@ private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel, onBackup:
             color = if (seconds == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = { seconds?.let(vault::setAutoLockSeconds) },
             enabled = seconds != null && seconds != state.autoLockSeconds, modifier = Modifier.heightIn(min = 48.dp)) { Text("Застосувати") }
-        Text("Пароль приховується одразу при виході у фон або через 10 секунд на екрані. Замок блокує базу одразу.")
-        Text("Дані зберігаються локально. Автоматична синхронізація й відновлення пароля відсутні.")
-        HorizontalDivider()
-        Text("Резервна копія", style = MaterialTheme.typography.titleMedium)
-        Text("Копія містить стан бази на момент натискання: записи після «Зберегти». Незбережене введення редактора не включено. Перед вибором місця база блокується.")
-        OutlinedButton(onClick = onBackup, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Зберегти зашифровану копію") }
-        Text("Оберіть місце самостійно. Копія лише на цьому телефоні не захищає від його втрати. Збережіть незалежну копію .pqv та майстер-пароль; вони потрібні на іншому сумісному пристрої. Копію можна відкрити через «Відкрити файл» на стартовому екрані. Забутий майстер-пароль відновити неможливо.")
         Text(PROTOTYPE_NOTICE, color = MaterialTheme.colorScheme.error)
         OutlinedButton(onClick = { vault.lock() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Заблокувати базу") }
     }

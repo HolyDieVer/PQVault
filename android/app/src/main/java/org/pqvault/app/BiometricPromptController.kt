@@ -8,7 +8,7 @@ import androidx.annotation.RequiresApi
 import javax.crypto.Cipher
 
 interface BiometricPromptAdapter {
-    fun authenticate(cipher: Cipher, enrolling: Boolean, isCurrent: () -> Boolean, onResult: (Cipher?) -> Unit, onError: () -> Unit)
+    fun authenticate(cipher: Cipher, enrolling: Boolean, isCurrent: () -> Boolean, onResult: (Cipher?) -> Unit, onError: (BiometricFailure) -> Unit)
     fun cancel()
 }
 
@@ -20,7 +20,7 @@ class BiometricPromptController(private val activity: Activity,
     private var generation = 0L
     private var signal: CancellationSignal? = null
 
-    override fun authenticate(cipher: Cipher, enrolling: Boolean, isCurrent: () -> Boolean, onResult: (Cipher?) -> Unit, onError: () -> Unit) {
+    override fun authenticate(cipher: Cipher, enrolling: Boolean, isCurrent: () -> Boolean, onResult: (Cipher?) -> Unit, onError: (BiometricFailure) -> Unit) {
         cancel()
         val cancellation = CancellationSignal()
         if (!isCurrent()) return
@@ -34,11 +34,10 @@ class BiometricPromptController(private val activity: Activity,
             if (!valid()) return@execute
             try {
                 val prompt = BiometricPrompt.Builder(activity)
-                    .setTitle(if (enrolling) "Налаштувати біометрію PQVault" else "Розблокувати PQVault")
-                    .setSubtitle("Підтвердьте сильною біометрією")
+                    .setTitle(if (enrolling) "Увімкнути біометрію" else "Розблокувати PQVault")
                     .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                     .setNegativeButton("Скасувати", activity.mainExecutor) { _, _ ->
-                        if (valid()) { cancel(); onError() }
+                        if (valid()) { cancel(); onError(BiometricFailure(BiometricStage.Prompt, BiometricProblem.Cancelled)) }
                     }.build()
                 if (!valid()) return@execute
                 prompt.authenticate(crypto, cancellation, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
@@ -52,17 +51,29 @@ class BiometricPromptController(private val activity: Activity,
                         // The original Cipher identifies the auth-bound operation; the
                         // controller must still execute its real authorized doFinal.
                         val returned = result.cryptoObject?.cipher
-                        if (returned === cipher) onResult(returned) else onError()
+                        if (returned === cipher) onResult(returned)
+                        else onError(BiometricFailure(BiometricStage.Prompt, BiometricProblem.InvalidCipher))
                     }
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                         if (!valid()) return
-                        cancel(); onError()
+                        cancel(); onError(platformFailure(errorCode))
                     }
                 })
-            } catch (_: Exception) {
-                activity.mainExecutor.execute { if (valid()) { cancel(); onError() } }
+            } catch (error: Exception) {
+                activity.mainExecutor.execute { if (valid()) { cancel(); onError(BiometricFailure.at(BiometricStage.Prompt, error)) } }
             }
         }
+    }
+
+    private fun platformFailure(code: Int): BiometricFailure {
+        val problem = when (code) {
+            BiometricPrompt.BIOMETRIC_ERROR_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> BiometricProblem.Cancelled
+            BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE, BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
+            BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS -> BiometricProblem.Unavailable
+            BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT, BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> BiometricProblem.LockedOut
+            else -> BiometricProblem.Failed
+        }
+        return BiometricFailure(BiometricStage.Prompt, problem, platformCode = code)
     }
 
     override fun cancel() {

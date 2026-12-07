@@ -28,12 +28,10 @@ import androidx.compose.ui.unit.dp
 internal fun BiometricSettings(state: VaultUiState, vault: VaultViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Біометричний доступ", style = MaterialTheme.typography.titleMedium)
-        Text("Лише на цьому пристрої. Майстер-пароль потрібен для відновлення, перенесення бази та повторного налаштування після додавання відбитків.",
-            style = MaterialTheme.typography.bodySmall)
-        if (!state.biometricAvailable) Text("Потрібні Android 11 або новіший і доступна сильна біометрія.", style = MaterialTheme.typography.bodySmall)
+        if (!state.biometricAvailable) Text("Потрібні Android 11+ і біометрія телефона.", style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = vault::openBiometricSettings, enabled = state.biometricAvailable && !state.busy,
             modifier = Modifier.heightIn(min = 48.dp).testTag("biometric-settings")) {
-            Text(if (state.biometricEnabled) "Налаштувати біометрію повторно" else "Увімкнути біометрію")
+            Text(if (state.biometricEnabled) "Налаштувати знову" else "Увімкнути біометрію")
         }
         if (state.biometricEnabled) TextButton(onClick = vault::disableBiometric, enabled = !state.busy,
             modifier = Modifier.heightIn(min = 48.dp).testTag("biometric-disable")) { Text("Вимкнути біометрію") }
@@ -49,10 +47,9 @@ private fun BiometricMasterDialog(vault: VaultViewModel) {
     DisposableEffect(Unit) { onDispose { password = "" } }
     fun close() { password = ""; vault.closeBiometricSettings() }
     AlertDialog(onDismissRequest = ::close,
-        title = { Text("Підтвердьте майстер-пароль") },
+        title = { Text("Увімкнути біометрію") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Введіть майстер-пароль заново, а потім підтвердьте біометрію. Усі зареєстровані сильні біометричні дані можуть відкрити цю базу.")
                 OutlinedTextField(password, { password = it }, label = { Text("Майстер-пароль") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("biometric-master"),
                     visualTransformation = PasswordVisualTransformation(),

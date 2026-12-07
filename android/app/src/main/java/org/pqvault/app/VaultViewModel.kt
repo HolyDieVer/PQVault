@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import android.widget.Toast
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
@@ -47,8 +48,6 @@ data class VaultUiState(
     val readOnly: Boolean = false,
     val hasRecovery: Boolean = false,
     val canReturnToCurrent: Boolean = false,
-    val hasBackupSnapshot: Boolean = false,
-    val backupTime: Long? = null,
     val inputRevision: Long = 0L,
     val notice: String? = null,
     val busy: Boolean = false,
@@ -82,9 +81,6 @@ class VaultViewModel @JvmOverloads constructor(
     private val files = VaultFileStorage(documents, File(application.filesDir, "vault-recovery"))
     @Volatile private var location: VaultLocation? = null
     @Volatile private var candidate: VaultLocation? = null
-    // Ciphertext only, never saved in a Bundle/preferences. Survives the deliberate lock before SAF.
-    private data class BackupSnapshot(val source: VaultLocation, val encrypted: ByteArray, val capturedAt: Long)
-    private var backup: BackupSnapshot? = null
     @Volatile private var newDocument = false
     private val preferences = application.getSharedPreferences("appearance", 0)
     private val leases = NativeSessionLease()
@@ -123,8 +119,6 @@ class VaultViewModel @JvmOverloads constructor(
         readOnly = (candidate ?: location)?.writable == false,
         hasRecovery = (candidate ?: location)?.let(files::hasRecovery) ?: false,
         canReturnToCurrent = location != null && candidate != null,
-        hasBackupSnapshot = backup != null,
-        backupTime = backup?.capturedAt,
         inputRevision = leases.epoch(),
         biometricAvailable = strongBiometricAvailable(),
         biometricEnabled = (candidate ?: location)?.let { biometricSlots.exists(it.id) } == true,
@@ -204,9 +198,11 @@ class VaultViewModel @JvmOverloads constructor(
                 !backgrounded && leases.epoch() == epoch && leases.current() == current &&
                     (if (enrolling) location === source && candidate == null else (candidate ?: location) === source)
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             if (password != null) leases.finishPassword(password)
-            state.value = state.value.copy(error = "Біометричний доступ недоступний для цього файла. Потрібен майстер-пароль.")
+            val failure = BiometricFailure.at(BiometricStage.FileRead, error)
+            Log.w("PQVaultBiometric", failure.diagnostic(enrolling))
+            state.value = state.value.copy(error = failure.userMessage(enrolling))
             return
         }
         biometricRequest = request
@@ -223,11 +219,12 @@ class VaultViewModel @JvmOverloads constructor(
                     }
                 }
                 if (controller.accept(request) {}) {
+                    request.stage = BiometricStage.Prompt
                     prompt.authenticate(cipher, enrolling, isCurrent = { controller.accept(request) {} },
                         onResult = { returned -> completeBiometric(request, source, epoch, enrolling, returned) },
-                        onError = { biometricFailed(request, epoch) })
+                        onError = { failure -> biometricFailed(request, epoch, failure) })
                 } else finishBiometric(request)
-            } catch (_: Exception) { biometricFailed(request, epoch) }
+            } catch (error: Exception) { biometricFailed(request, epoch, error) }
             finally { if (password != null) leases.finishPassword(password) }
         }
     }
@@ -245,6 +242,7 @@ class VaultViewModel @JvmOverloads constructor(
                         else {
                             opened = controller.completeUnlock(request, returned)
                             check(controller.accept(request) {})
+                            request.stage = BiometricStage.Snapshot
                             readSnapshot(opened, state.value.copy(screen = Screen.Entries, hasVault = true,
                                 biometricEnabled = true, biometricAvailable = true))
                         }
@@ -252,26 +250,27 @@ class VaultViewModel @JvmOverloads constructor(
                 }
                 if (!controller.accept(request) {
                     if (enrolling) state.value = state.value.copy(busy = false, biometricEnabled = true,
-                        notice = "Біометрію налаштовано. Майстер-пароль потрібен для відновлення та нових відбитків.")
+                        notice = "Біометрію ввімкнено.")
                     else {
                         check(next != null && leases.register(opened, epoch))
                         location = source; candidate = null; newDocument = false
-                        clearBackup()
-                        state.value = next.copy(canReturnToCurrent = false, hasBackupSnapshot = false,
-                            backupTime = null, notice = null, canBiometricUnlock = true)
+                        state.value = next.copy(canReturnToCurrent = false, notice = null, canBiometricUnlock = true)
                         opened = 0L // Ownership transferred to the session lease after native and snapshot checks.
                     }
                 }) discardOpenedNative(opened)
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 discardOpenedNative(opened)
-                biometricFailed(request, epoch)
+                biometricFailed(request, epoch, error)
             } finally { finishBiometric(request) }
         }
     }
 
-    private fun biometricFailed(request: BiometricUnlock.Request, epoch: Long) {
-        if (biometricRequest === request && leases.epoch() == epoch && !backgrounded)
-            state.value = state.value.copy(busy = false, error = "Біометрію не підтверджено. Потрібен майстер-пароль; повторне налаштування доступне в налаштуваннях.")
+    private fun biometricFailed(request: BiometricUnlock.Request, epoch: Long, error: Throwable) {
+        if (biometricRequest === request && leases.epoch() == epoch && !backgrounded) {
+            val failure = BiometricFailure.at(request.stage, error)
+            Log.w("PQVaultBiometric", failure.diagnostic(request.enrolling))
+            state.value = state.value.copy(busy = false, error = failure.userMessage(request.enrolling), notice = null)
+        }
         finishBiometric(request)
     }
 
@@ -295,9 +294,9 @@ class VaultViewModel @JvmOverloads constructor(
                     if (!backgrounded && sessionIsCurrent(current, epoch) && location === source) controller.disable(source.id)
                 } }
                 if (!backgrounded && sessionIsCurrent(current, epoch)) state.value = state.value.copy(busy = false, biometricEnabled = false,
-                    notice = "Біометричний доступ вимкнено. Файл бази збережено.")
+                    notice = "Біометрію вимкнено.")
             } catch (_: Exception) {
-                if (sessionIsCurrent(current, epoch)) state.value = state.value.copy(busy = false, error = "Не вдалося вимкнути біометричний доступ.")
+                if (sessionIsCurrent(current, epoch)) state.value = state.value.copy(busy = false, error = "Не вдалося вимкнути біометрію. Спробуйте ще раз.")
             }
         }
     }
@@ -343,7 +342,6 @@ class VaultViewModel @JvmOverloads constructor(
     fun returnToFiles() {
         lock()
         candidate = null; newDocument = false
-        clearBackup()
         state.value = lockedState().copy(screen = Screen.Files, canReturnToCurrent = location != null)
     }
 
@@ -352,83 +350,6 @@ class VaultViewModel @JvmOverloads constructor(
         lock()
         candidate = null; newDocument = false
         state.value = lockedState()
-    }
-
-    private fun clearBackup() {
-        // Ciphertext may still be owned by an in-flight provider write; do not mutate it.
-        backup = null
-    }
-
-    /** Capture committed model state before opening SAF; editor input is deliberately excluded. */
-    fun prepareBackup(onReady: () -> Unit) {
-        if (backgrounded || state.value.busy) return
-        val source = location ?: return
-        val current = leases.current()
-        if (current <= 0L || candidate != null || newDocument) return
-        val epoch = leases.epoch()
-        val capturedAt = System.currentTimeMillis()
-        clearBackup()
-        hideSecret(); entryCopy.clear(); closeGenerator()
-        state.value = state.value.copy(busy = true, error = null, notice = null, hasBackupSnapshot = false, backupTime = null)
-        viewModelScope.launch {
-            var encrypted: ByteArray? = null
-            try {
-                withContext(ioDispatcher) {
-                    operation.withLock {
-                        encrypted = saver.snapshot(current, epoch)
-                    }
-                }
-                val snapshot = encrypted ?: return@launch
-                if (!sessionIsCurrent(current, epoch)) return@launch
-                // This is an intentional export of ciphertext while locked, independent of native leases.
-                lock()
-                backup = BackupSnapshot(source, snapshot, capturedAt)
-                encrypted = null
-                state.value = lockedState().copy(notice = "Копію зафіксовано до вибору місця. Вона містить збережені записи; незбережене введення редактора не включено.")
-                onReady()
-            } catch (_: Exception) {
-                if (leases.epoch() == epoch) {
-                    lock()
-                    state.value = state.value.copy(error = "Не вдалося підготувати копію. Відкрийте базу й спробуйте ще раз; вихідний файл не змінено.")
-                }
-            } finally { encrypted?.fill(0) }
-        }
-    }
-
-    fun cancelBackup() {
-        if (state.value.busy) return
-        clearBackup()
-        state.value = state.value.copy(hasBackupSnapshot = false, backupTime = null, notice = "Експорт скасовано; вихідний файл не змінено.")
-    }
-
-    fun exportBackup(uri: Uri) {
-        if (backgrounded || state.value.busy) return
-        val captured = backup ?: run {
-            state.value = state.value.copy(error = "Снімок недоступний. Відкрийте базу й створіть копію знову.")
-            return
-        }
-        val epoch = leases.epoch()
-        state.value = state.value.copy(busy = true, error = null)
-        viewModelScope.launch {
-            try {
-                withContext(ioDispatcher) {
-                    operation.withLock { exportCapturedBackup(uri, captured, epoch) }
-                }
-                if (leases.epoch() == epoch) {
-                    clearBackup()
-                    state.value = lockedState().copy(notice = "Зашифровану копію записано й перевірено читанням. Для відновлення потрібні цей файл і майстер-пароль.")
-                }
-            } catch (_: Exception) {
-                if (leases.epoch() == epoch) state.value = lockedState().copy(error = "Копію не підтверджено. Оберіть новий порожній файл і повторіть експорт; вихідну базу не змінено.")
-            }
-        }
-    }
-
-    private fun exportCapturedBackup(uri: Uri, captured: BackupSnapshot, epoch: Long) {
-        if (leases.epoch() != epoch) return
-        val target = documents.location(uri)
-        if (leases.epoch() != epoch) return
-        files.exportBackup(captured.source, target, captured.encrypted) { leases.epoch() == epoch }
     }
 
     fun exportRecovery(uri: Uri) {
@@ -473,8 +394,7 @@ class VaultViewModel @JvmOverloads constructor(
                 }
                 if (next != null && leases.epoch() == epoch) {
                     location = source; candidate = null; newDocument = false
-                    clearBackup()
-                    state.value = next.copy(canReturnToCurrent = false, hasBackupSnapshot = false, backupTime = null, notice = null)
+                    state.value = next.copy(canReturnToCurrent = false, notice = null)
                 } else discardOpenedNative(opened)
             } catch (_: Exception) {
                 discardOpenedNative(opened)
@@ -832,7 +752,6 @@ class VaultViewModel @JvmOverloads constructor(
         val current = leases.lock()
         val prompt = invalidateBiometric()
         biometricPrompt = null; biometricPromptOwner = null
-        clearBackup()
         autoLock.cancel()
         autoLockJob?.cancel(); autoLockJob = null
         revealGeneration.incrementAndGet()

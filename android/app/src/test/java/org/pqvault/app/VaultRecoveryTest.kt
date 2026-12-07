@@ -8,7 +8,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
-class VaultBackupTest {
+class VaultRecoveryTest {
     @get:Rule val temp = TemporaryFolder()
     private class DiskIo : DocumentIo {
         var fail: String? = null
@@ -32,16 +32,19 @@ class VaultBackupTest {
         try { return NativeBridge.snapshot(handle) } finally { NativeBridge.close(handle) }
     }
 
-    @Test fun backupExportsTheCapturedStateEvenIfTheSourceLaterChanges() {
+    @Test fun recoveryExportsPendingBytesEvenIfTheSourceLaterChanges() {
         val io = DiskIo()
         val storage = VaultFileStorage(io, temp.newFolder("recovery"))
         val original = temp.newFile("source.pqv")
         val first = encrypted("Captured")
-        storage.create(location(original), first)
+        storage.create(location(original), encrypted("Original"))
+        io.fail = original.path
+        assertThrows(Exception::class.java) { storage.save(location(original), first) }
+        io.fail = null
         val later = encrypted("Later")
-        storage.save(location(original), later)
-        val target = temp.newFile("backup.pqv")
-        storage.exportBackup(location(original), location(target), first)
+        original.writeBytes(later)
+        val target = temp.newFile("recovered.pqv")
+        storage.exportRecovery(location(original), location(target))
         assertArrayEquals(later, original.readBytes())
         assertArrayEquals(first, target.readBytes())
         assertTrue(reopen(target.readBytes()).contains("Captured"))
@@ -52,7 +55,7 @@ class VaultBackupTest {
         assertArrayEquals(later, original.readBytes())
     }
 
-    @Test fun failedBackupRetainsSourceAndPendingEditsAndCanBeRetriedElsewhere() {
+    @Test fun failedRecoveryRetainsSourceAndPendingEditsAndCanBeRetriedElsewhere() {
         val io = DiskIo()
         val recovery = temp.newFolder("recovery")
         val storage = VaultFileStorage(io, recovery)
@@ -65,11 +68,11 @@ class VaultBackupTest {
         val baseline = original.readBytes()
         val broken = temp.newFile("broken.pqv")
         io.fail = broken.path
-        assertThrows(Exception::class.java) { storage.exportBackup(location(original), location(broken), pending) }
+        assertThrows(Exception::class.java) { storage.exportRecovery(location(original), location(broken)) }
         assertArrayEquals(baseline, original.readBytes())
         assertTrue(storage.hasRecovery(location(original)))
         val target = temp.newFile("retry.pqv")
-        storage.exportBackup(location(original), location(target), pending)
+        storage.exportRecovery(location(original), location(target))
         assertTrue(reopen(target.readBytes()).contains("Pending"))
         assertTrue(storage.hasRecovery(location(original)))
         val recovered = temp.newFile("recovered.pqv")
@@ -80,27 +83,32 @@ class VaultBackupTest {
         }
     }
 
-    @Test fun backupNeverOverwritesSourceOrExistingOrReadOnlyTargetsAndVerifiesReadBack() {
+    @Test fun recoveryNeverOverwritesSourceOrExistingOrReadOnlyTargetsAndVerifiesReadBack() {
         val io = DiskIo()
         val storage = VaultFileStorage(io, temp.newFolder("recovery"))
         val bytes = encrypted("Original")
         val original = temp.newFile("source.pqv").apply { writeBytes(bytes) }
+        storage.open(location(original))
+        val changed = encrypted("External")
+        original.writeBytes(changed)
+        assertThrows(Exception::class.java) { storage.save(location(original), bytes) }
         val existing = temp.newFile("existing.pqv").apply { writeBytes(bytes) }
-        assertThrows(Exception::class.java) { storage.exportBackup(location(original), location(original), bytes) }
-        assertThrows(Exception::class.java) { storage.exportBackup(location(original), location(existing), bytes) }
+        assertThrows(Exception::class.java) { storage.exportRecovery(location(original), location(original)) }
+        assertThrows(Exception::class.java) { storage.exportRecovery(location(original), location(existing)) }
         val readOnly = temp.newFile("read-only.pqv")
-        assertThrows(Exception::class.java) { storage.exportBackup(location(original), location(readOnly, false), bytes) }
+        assertThrows(Exception::class.java) { storage.exportRecovery(location(original), location(readOnly, false)) }
         val corrupt = temp.newFile("corrupt.pqv")
         io.corrupt = corrupt.path
-        assertThrows(Exception::class.java) { storage.exportBackup(location(original), location(corrupt), bytes) }
-        assertArrayEquals(bytes, original.readBytes())
+        assertThrows(Exception::class.java) { storage.exportRecovery(location(original), location(corrupt)) }
+        assertArrayEquals(changed, original.readBytes())
         assertArrayEquals(bytes, existing.readBytes())
         assertEquals(0L, readOnly.length())
         assertTrue(storage.hasRecovery(location(corrupt)))
     }
-    @Test fun cancelledProviderReadsCannotConfirmAnExportAndRetainWrittenRecovery() {
-        val bytes = encrypted("Cancelled snapshot")
-        val source = temp.newFile("cancel-source.pqv").apply { writeBytes(bytes) }
+    @Test fun cancelledProviderReadsCannotConfirmRecoveryAndRetainPendingBytes() {
+        val bytes = encrypted("Pending recovery")
+        val changed = encrypted("External source")
+        val source = temp.newFile("cancel-source.pqv").apply { writeBytes(changed) }
         // First read checks empty target; third read verifies the completed write.
         for (blockedRead in listOf(1, 3)) {
             val target = temp.newFile("cancel-target-$blockedRead.pqv")
@@ -119,9 +127,15 @@ class VaultBackupTest {
                 }
                 override fun write(id: String, bytes: ByteArray) { File(id).writeBytes(bytes) }
             }
-            val files = VaultFileStorage(io, temp.newFolder("cancel-recovery-$blockedRead"))
+            val directory = temp.newFolder("cancel-recovery-$blockedRead")
+            val setup = VaultFileStorage(DiskIo(), directory)
+            source.writeBytes(bytes)
+            setup.open(location(source))
+            source.writeBytes(changed)
+            assertThrows(Exception::class.java) { setup.save(location(source), bytes) }
+            val files = VaultFileStorage(io, directory)
             val worker = kotlin.concurrent.thread {
-                try { files.exportBackup(location(source), location(target), bytes) { active.get() } }
+                try { files.exportRecovery(location(source), location(target)) { active.get() } }
                 catch (error: Throwable) { result.set(error) }
             }
             try {
@@ -129,7 +143,7 @@ class VaultBackupTest {
                 active.set(false); release.countDown(); worker.join(10_000)
                 assertFalse(worker.isAlive)
                 assertNotNull(result.get())
-                assertArrayEquals(bytes, source.readBytes())
+                assertArrayEquals(changed, source.readBytes())
                 if (blockedRead == 1) assertEquals(0L, target.length())
                 else {
                     assertArrayEquals(bytes, target.readBytes())
