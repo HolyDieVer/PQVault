@@ -1,6 +1,7 @@
-> Development source 2026-12-07 добавляет отдельный биометрический путь API30+
-> с новой проверкой master для настройки. Политика Keystore на устройстве ещё
-> не подтверждена: [проверки](docs/BIOMETRIC_VERIFICATION.md),
+> Development build **0.6.4-biometric-fix-prototype** исправляет KeyInfo timeout,
+> сокращает сообщения и удаляет отдельный экспорт копии из настроек.
+> После «Зберегти» копируйте `.pqv` файловым менеджером; recovery сохранён.
+> Работа на устройстве ещё не подтверждена: [проверки](docs/BIOMETRIC_BUGFIX_VERIFICATION.md),
 > [ручные сценарии](docs/BIOMETRIC_DEVICE_CHECKS.md). Ниже исторический обзор.
 
 # PQVault

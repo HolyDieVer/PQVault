@@ -62,9 +62,21 @@ Alias `pqvault.biometric.v1.` + random key ID hex; ніколи `pqvault.device.
 .setInvalidatedByBiometricEnrollment(true)
 ```
 
-KeyInfo перевіряє size/purposes/mode/padding, auth-required, auth-type exactly strong, per-use getter duration -1 (Builder timeout 0), enrollment invalidation true перед прийняттям наявного alias. Немає weak/device-credential/phone-PIN fallback; сильна біометрія має бути доступною через canAuthenticate(BIOMETRIC_STRONG). Перевірка policy не замінює Keystore auth-bound operation.
+KeyInfo перевіряє size/purposes/mode/padding, auth-required, auth-type exactly strong,
+enrollment invalidation true та відсутність on-body подовження. Builder timeout0
+залишається per-use. Уточнення за AOSP Android11/15: фабрика KeyInfo повертає0
+за відсутнього AUTH_TIMEOUT, хоча getter documentation описує-1. Валідатор
+приймає0/-1 як per-use та відхиляє всі позитивні timed windows й інші від'ємні
+значення. Немає weak/device-credential/phone-PIN fallback; сильна біометрія має бути
+доступною через canAuthenticate(BIOMETRIC_STRONG). Перевірка policy не замінює
+Keystore auth-bound operation. [Докази й регресія](../../BIOMETRIC_BUGFIX_VERIFICATION.md).
 
 Enrollment ENCRYPT і unlock DECRYPT виконуються через `BiometricPrompt.CryptoObject` з тим самим initialized Cipher, `setAllowedAuthenticators(BIOMETRIC_STRONG)` і кнопкою cancel. Success приймається лише з ненульовим CryptoObject, що містить саме початковий initialized Cipher та актуальним request. Потім справжній `cipher.doFinal` на auth-bound ключі; native registration лише після authenticated decrypt і file validation. Boolean/callback без doFinal не відкриває БД. Новий unconstrained key не розшифровує старий slot.
+
+Уточнення0.6.4: `updateAAD` виконується лише після прийняття авторизованого
+початкового Cipher, перед doFinal, поза cancellation guard. До prompt AAD не
+надсилається: Android Keystore2 перевіряє auth token уже в updateAad. Ті самі
+domain/header bytes залишаються автентифікованими.
 
 ## Android межі та lifecycle
 

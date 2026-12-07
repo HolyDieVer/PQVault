@@ -175,8 +175,13 @@ bounds, nonce/key generation and atomic/cancellable storage are specified in
 v1 salt/KDF/algorithm context remains stable during ordinary saves with fresh
 DEKs; password/key-context changes require fresh master and enrollment.
 Keystore creates a new AES256-GCM key for strong biometric authentication on
-API30+, timeout0 per operation, enrollment invalidation enabled. KeyInfo represents
-per-use timeout as -1. CryptoObject/doFinal is mandatory; phone PIN is not a fallback.
+API30+, timeout0 per operation, enrollment invalidation enabled. Actual AOSP
+KeyInfo factories on Android11/15 return0 when the per-use AUTH_TIMEOUT tag is
+absent; KeyInfo documentation describes-1. Validation accepts these two per-use
+representations and rejects positive timed windows; authentication-required,
+Strong-only and enrollment-invalidation checks remain mandatory.
+CryptoObject/doFinal is mandatory; phone PIN is not a fallback.
 Local slots are device-bound and excluded from portable backups and device transfer.
 No new cipher/KDF/dependency or fallback is introduced; real device behavior still
-needs [manual acceptance](BIOMETRIC_DEVICE_CHECKS.md).
+needs [manual acceptance](BIOMETRIC_DEVICE_CHECKS.md). Source evidence and the
+pre-prompt policy correction: [bugfix report](BIOMETRIC_BUGFIX_VERIFICATION.md).

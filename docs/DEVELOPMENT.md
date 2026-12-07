@@ -55,7 +55,7 @@ Debug universal output: `android/app/build/outputs/apk/debug/app-universal-debug
 debug/release classpaths, builds debug and R8/resource-shrunk release APKs, compiles
 debug instrumentation source and verifies optimized DEX JNI/factory/wipe contracts.
 The verifier checks each release APK's exact ABI set, ELF architecture/alignment
-and JNI exports; its self-check rejects 16 damaged synthetic ELF cases and four
+and JNI exports; its self-check rejects 16 damaged synthetic ELF cases and five
 deliberately damaged in-memory DEX copies. It does not install
 the APK or execute device tests. Both variants use the current build host's
 development signer; updates across different build-host keys are not supported.
@@ -121,8 +121,9 @@ Android0.5.1 adds 26 publisher-verified lint build-tool artifacts for the first
 release lint run. Existing app dependency versions/lockfile are unchanged.
 Publisher URLs, digest types and pinned SHA-256 values: [R8_LINT_PROVENANCE.json](R8_LINT_PROVENANCE.json).
 
-Android0.6.0: сборка сохраняет R8/resource shrinking и pinned dependencies.
-Новые JVM-тесты проверяют fixed backup snapshot, ошибки/повторы экспорта,
-независимое JNI-переоткрытие и lock во время native save/provider read.
-Новые BackupRestoreStateTest проверяют кандидатов и delayed callbacks, но статус
-их выполнения нужно сообщать отдельно от `compileDebugAndroidTestKotlin`.
+Android0.6.4: отдельный backup snapshot/export workflow удалён. Проверки живых
+recovery/create/save paths, независимого JNI-переоткрытия, baseline и lock во
+время native save/provider read сохраняются. Биометрическая policy regression
+проверяет AOSP per-use KeyInfo timeout0, отклонение timed/weak/PIN keys и safe
+stage/error handling. Instrumentation по-прежнему только компилируется без
+автоматической установки. [Фактическая проверка](BIOMETRIC_BUGFIX_VERIFICATION.md).

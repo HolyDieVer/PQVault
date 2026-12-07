@@ -10,14 +10,14 @@ until an independent security audit.**
 
 ## Current version
 
-Android **0.6.3-prototype**, `versionCode=10`. Android 26+; arm64-v8a,
+Android **0.6.4-biometric-fix-prototype**, `versionCode=11`. Android 26+; arm64-v8a,
 armeabi-v7a, x86 and x86_64 (universal and per-ABI APKs);
 compile/target SDK 35. Release builds use R8 and resource shrinking.
 
-Version 0.6.3 adds short, eased screen/list/dialog animations, press feedback,
-icon transitions and smooth theme changes. Locking and password masking remain
-immediate; Android's animation settings are respected.
-Backups still open through **Відкрити файл**, without duplicate restore buttons.
+This development build corrects biometric key-policy validation, adds safe
+failure-stage diagnostics and shorter messages, and removes the separate backup
+export workflow. Copy a saved `.pqv` with a file manager and open it through
+**Відкрити файл**. Save-failure recovery remains available.
 
 The app supports:
 
@@ -29,7 +29,7 @@ The app supports:
   immediately. Manual locking is immediate.
 - Temporarily revealing passwords, copying hidden passwords with a sensitive
   clipboard hint and a 30-second best-effort cleanup attempt.
-- A native password generator and encrypted backup/export/recovery.
+- A native password generator, verified encrypted saves and save-failure recovery.
 
 The application UI is Ukrainian. There are no accounts, mandatory network
 connections or cloud service. The development source adds optional biometric
@@ -63,13 +63,12 @@ needs real-device confirmation.
 
 ## Backups and losing a phone
 
-Use **Зберегти зашифровану копію** in settings. The encrypted snapshot is fixed
-before the system picker opens, with its capture time shown. It includes entries
-after **Зберегти**; unfinished editor input is excluded. Export is unavailable
-while another operation is pending. The vault locks before destination selection.
-
-The user chooses a separate empty destination. Writes are read back and checked.
-Export errors retain the original vault and its pending recovery copy. Restored
+Finish **Зберегти**, then copy the selected `.pqv` with a file manager to an
+independent location. Unfinished editor input is excluded from the saved file.
+The application has no separate backup button, picker or retained snapshot.
+If a save fails, encrypted pending/previous staging and recovery-copy export
+remain available. Recovery requires a separate empty destination and read-back
+verification; it preserves the original pending recovery copy. Restored
 files remain candidates until password, AEAD and model checks succeed; the
 current file is not overwritten. SAF does not provide universal atomic writes
 or cancellation; an already-started provider write can finish after locking.
@@ -114,16 +113,17 @@ plus `app-{arm64-v8a,armeabi-v7a,x86,x86_64}-release.apk` in the same directory.
 Debug universal output: `android/app/build/outputs/apk/debug/app-universal-debug.apk`.
 Published builds: [GitHub Releases](https://github.com/HolyDieVer/PQVault/releases).
 
-The 0.6.3 verification covers 67 Rust tests, actual host JVM/JNI smoke, and 51 unique
-JVM scenarios for each debug/release classpath. Optimized APK checks cover 13 JNI
-signatures/exports on every ABI, the ViewModel factory constructor, 10 explicit
-byte-array wipe paths, offline icon notices, and rejection of 4 damaged DEX variants.
-Native checks also reject 16 synthetic malformed ELF cases across the four ABIs.
+The 0.6.4 development verification covers77 Rust tests, actual host JVM/JNI
+smoke and89 unique JVM scenarios on each debug/release classpath. Every optimized
+release APK retains15 JNI signatures/exports,15 explicit byte-array wipe paths,
+all expected ABI/ELF alignment checks, the ViewModel factory and exact ISC notice;
+five damaged DEX variants reject. Debug/release lint has no errors.
 
 **Android instrumentation has only been compiled. It has not been executed on
 a device, and the optimized APK has not been run on a device.** JVM classfile
 and static DEX checks are not device execution or proof of physical erasure.
-See the [0.6.3 release report](docs/APK_0.6.3_VERIFICATION.md).
+Historical release evidence: [0.6.3 report](docs/APK_0.6.3_VERIFICATION.md).
+Current bugfix evidence: [biometric bugfix report](docs/BIOMETRIC_BUGFIX_VERIFICATION.md).
 
 ## Repository
 
