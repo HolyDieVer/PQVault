@@ -28,7 +28,6 @@ class LockScreenTest {
         compose.onNodeWithText("Створити базу").assertIsDisplayed()
         compose.onNodeWithText("Відкрити файл").assertIsDisplayed()
         compose.onNodeWithText("Майстер-пароль").assertDoesNotExist()
-        compose.onNodeWithText("Прототип. Лише тестові дані.").assertIsDisplayed()
         compose.onNodeWithText("PQVault").assertIsDisplayed()
     }
 

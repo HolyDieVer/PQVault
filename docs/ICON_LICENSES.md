@@ -72,6 +72,7 @@ not icon shape.
 | Android resource | Upstream SVG | SVG SHA-256 |
 |---|---|---|
 | pq_icon_key | [key-round.svg](https://raw.githubusercontent.com/lucide-icons/lucide/f12b0de177fbc2a6795e99be065887e72b237123/icons/key-round.svg) | `f8cdea843754ed360e36b04bf6aa2c2b3610935dd39ffc685a36c4d0a05be248` |
+| pq_icon_fingerprint | [fingerprint.svg](https://raw.githubusercontent.com/lucide-icons/lucide/f12b0de177fbc2a6795e99be065887e72b237123/icons/fingerprint.svg) | `26a4e5756ca8fb809c7cf488a1b6b44f6921d4a34a37ca9be8facf53d362ad9b` |
 | pq_icon_lock | [lock-keyhole.svg](https://raw.githubusercontent.com/lucide-icons/lucide/f12b0de177fbc2a6795e99be065887e72b237123/icons/lock-keyhole.svg) | `fc0b8b7590d1d9e9bb0112c5c2e15a78ade0bfeca6d6f8c79fbbe149236d74be` |
 | pq_icon_folder | [folder.svg](https://raw.githubusercontent.com/lucide-icons/lucide/f12b0de177fbc2a6795e99be065887e72b237123/icons/folder.svg) | `f0d92b94b797a8ab7d4c4ae33c3236c47f64068351b4e14bdb5014ee42898a39` |
 | pq_icon_file | [file-text.svg](https://raw.githubusercontent.com/lucide-icons/lucide/f12b0de177fbc2a6795e99be065887e72b237123/icons/file-text.svg) | `486fab70d8ad3cdc69b5ff9b6c356a58d41fcc4c885359cbf9d6e088a7c47f70` |

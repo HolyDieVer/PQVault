@@ -1,5 +1,7 @@
 # Виправлення біометрії та спрощення0.6.4 — 2026-12-07
 
+> Остання UI-збірка з незмінними versionCode11/versionName: [кругла кнопка біометрії](/sdcard/Download/PQVault-biometric-circle-0.6.4-81fa59bfb394.apk). Подробиці оновлення — наприкінці звіту.
+
 Development build `0.6.4-biometric-fix-prototype`, versionCode11. Лише synthetic
 дані, без незалежного аудиту. Перевірений code revision:
 `753efdf12fa23bbe15060e4dae75537893c57dd1`, база `5e4b442`. Документація
@@ -123,3 +125,28 @@ Certificate SHA-256: `255ec2d50c442ab6446d1ade278776dd841154329ffc809352f9c90eb5
 Device instrumentation/позитивна авторизація не запускалися. Застосунок не
 встановлювався, системні відбитки й дані телефона не змінювалися. Push/merge
 та новий cloud analysis не виконувалися. [Ручні сценарії](BIOMETRIC_DEVICE_CHECKS.md).
+
+## Оновлення UI: кругла кнопка, версія без змін
+
+За прямим побажанням користувача видимий текст «Прототип» прибрано зі стартового
+екрана, Unlock і Settings. Біометрична дія — кругла72dp кнопка з Lucide fingerprint
+унизу по центру; назва залишилася для TalkBack. У низькому viewport/з клавіатурою
+форма й кнопка прокручуються разом; звичайний layout має окремий нижній footer.
+Busy/capability guards, masked input, очищення та callbacks не змінені.
+
+Версія лишилася `0.6.4-biometric-fix-prototype`, versionCode11, signer незмінний.
+[Оновлений APK](/sdcard/Download/PQVault-biometric-circle-0.6.4-81fa59bfb394.apk)
+SHA-256: `81fa59bfb3942c8ae80b361d651156af1f55d8bd6416364db9f0cff35b98c991`, 5391238bytes.
+
+Для цього UI-only оновлення виконано тільки релевантні перевірки:
+`:app:assembleRelease :app:compileDebugAndroidTestKotlin :app:lintRelease`
+з ARM AAPT2 override — exit0,3m7s; lint0errors/17 попередніх warnings, VectorPath0.
+Після конкретного зауваження про нульову висоту форми адаптивний layout виправлено
+та повторно зібрано; scoped re-review погоджено. Універсальний APK перевірено
+verifier-ом R8/JNI/wipe/ABI/ISC без повторних mutation self-tests; підпис v2,
+version/SDK і наявність fingerprint drawable перевірено в самому APK.
+CodeGraph sync/status і git diff --check пройшли.
+
+Rust і повна debug/release JVM матриця не запускалися повторно: їхній код не
+змінений. Android instrumentation лише скомпільовано, на телефоні не запускалося.
+Локальні logs/metadata: `.artifacts/biometric-button/`.

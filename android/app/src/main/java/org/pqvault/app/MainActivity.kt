@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -25,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -37,7 +39,6 @@ import java.text.DateFormat
 import java.util.Date
 
 private const val VAULT_MIME_TYPE = "application/octet-stream"
-private const val PROTOTYPE_NOTICE = "Прототип. Лише тестові дані."
 
 class MainActivity : ComponentActivity() {
     private val vault: VaultViewModel by viewModels()
@@ -189,8 +190,6 @@ private fun FilesScreen(state: VaultUiState, vault: VaultViewModel, onCreate: ()
         if (state.hasLegacy) TextButton(onClick = { vault.selectLegacy() }, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Відкрити базу попередньої версії") }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 16.dp)) }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 16.dp))
-        Spacer(Modifier.height(24.dp))
-        Text(PROTOTYPE_NOTICE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -201,46 +200,56 @@ private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel, onRecovery:
     var confirmation by remember { mutableStateOf("") }
     DisposableEffect(Unit) { onDispose { password = ""; confirmation = "" } }
     val canSubmit = password.isNotEmpty() && (state.hasVault || password == confirmation) && !state.busy && (state.hasVault || !state.readOnly)
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(32.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("PQVault", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(16.dp))
-        Text(if (state.hasVault) "Розблокувати базу" else "Нова база", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(12.dp))
-        Text(state.fileName ?: "База.pqv", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (state.readOnly) Text("Лише читання", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(32.dp))
-        OutlinedTextField(password, { password = it }, label = { Text("Майстер-пароль") },
-            modifier = Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-        if (state.canBiometricUnlock) OutlinedButton(onClick = {
-            password = ""; confirmation = ""; vault.unlockBiometric()
-        }, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("biometric-unlock")) {
-            Text("Розблокувати біометрією")
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        val compactHeight = maxHeight < 320.dp
+        val scrollState = rememberScrollState()
+        Column(Modifier.fillMaxSize()
+            .then(if (compactHeight) Modifier.verticalScroll(scrollState) else Modifier)
+            .padding(horizontal = 32.dp, vertical = if (compactHeight) 16.dp else 24.dp)) {
+            Column(Modifier.fillMaxWidth()
+                .then(if (compactHeight) Modifier else Modifier.weight(1f).verticalScroll(scrollState)),
+                verticalArrangement = Arrangement.Center) {
+                Text("PQVault", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(16.dp))
+                Text(if (state.hasVault) "Розблокувати базу" else "Нова база", style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(12.dp))
+                Text(state.fileName ?: "База.pqv", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.readOnly) Text("Лише читання", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(32.dp))
+                OutlinedTextField(password, { password = it }, label = { Text("Майстер-пароль") },
+                    modifier = Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                if (!state.hasVault) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Повторіть пароль") },
+                        modifier = Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                    Text("Збережіть майстер-пароль. Без нього доступ відновити неможливо.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
+                }
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 16.dp)) }
+                state.notice?.let { Text(it, modifier = Modifier.padding(top = 16.dp)) }
+                Spacer(Modifier.height(24.dp))
+                Button(onClick = { val bytes = password.toByteArray(Charsets.UTF_8); password = ""; confirmation = ""; vault.unlock(bytes) },
+                    enabled = canSubmit, modifier = Modifier.heightIn(min = 48.dp).animateContentSize(tween(160))) {
+                    Text(if (state.busy) "Відкриваємо…" else if (state.hasVault) "Розблокувати" else "Створити базу")
+                }
+                if (state.hasRecovery) OutlinedButton(onClick = onRecovery, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Зберегти відновлену копію") }
+                if (state.canReturnToCurrent) TextButton(onClick = { password = ""; confirmation = ""; vault.returnToCurrent() }, enabled = !state.busy,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Повернутися до поточної бази") }
+                if (state.canReturnToCurrent) Text("Попередня база залишається доступною.", style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { vault.returnToFiles() }, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Обрати інший файл") }
+            }
+            if (state.canBiometricUnlock) Box(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp),
+                contentAlignment = Alignment.Center) {
+                Button(onClick = {
+                    password = ""; confirmation = ""; vault.unlockBiometric()
+                }, enabled = !state.busy, shape = CircleShape, contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(72.dp).testTag("biometric-unlock")) {
+                    Icon(painterResource(R.drawable.pq_icon_fingerprint), contentDescription = "Розблокувати біометрією",
+                        modifier = Modifier.size(32.dp))
+                }
+            }
         }
-        if (!state.hasVault) {
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Повторіть пароль") },
-                modifier = Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            Text("Збережіть майстер-пароль. Без нього доступ відновити неможливо.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
-        }
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 16.dp)) }
-        state.notice?.let { Text(it, modifier = Modifier.padding(top = 16.dp)) }
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = { val bytes = password.toByteArray(Charsets.UTF_8); password = ""; confirmation = ""; vault.unlock(bytes) },
-            enabled = canSubmit, modifier = Modifier.heightIn(min = 48.dp).animateContentSize(tween(160))) {
-            Text(if (state.busy) "Відкриваємо…" else if (state.hasVault) "Розблокувати" else "Створити базу")
-        }
-        if (state.hasRecovery) OutlinedButton(onClick = onRecovery, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Зберегти відновлену копію") }
-        if (state.canReturnToCurrent) TextButton(onClick = { password = ""; confirmation = ""; vault.returnToCurrent() }, enabled = !state.busy,
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Повернутися до поточної бази") }
-        if (state.canReturnToCurrent) Text("Попередня база залишається доступною.", style = MaterialTheme.typography.bodySmall)
-        TextButton(onClick = { vault.returnToFiles() }, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Обрати інший файл") }
-        Spacer(Modifier.height(24.dp))
-        Text(PROTOTYPE_NOTICE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -345,7 +354,6 @@ private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel) {
             color = if (seconds == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = { seconds?.let(vault::setAutoLockSeconds) },
             enabled = seconds != null && seconds != state.autoLockSeconds, modifier = Modifier.heightIn(min = 48.dp)) { Text("Застосувати") }
-        Text(PROTOTYPE_NOTICE, color = MaterialTheme.colorScheme.error)
         OutlinedButton(onClick = { vault.lock() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Заблокувати базу") }
     }
 }
