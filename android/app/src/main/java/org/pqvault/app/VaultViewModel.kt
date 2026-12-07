@@ -88,6 +88,7 @@ class VaultViewModel @JvmOverloads constructor(
     @Volatile private var newDocument = false
     private val preferences = application.getSharedPreferences("appearance", 0)
     private val leases = NativeSessionLease()
+    @Volatile private var strongBiometricReady = false
     private val biometricSlots = BiometricSlotStorage(File(application.noBackupFilesDir, "biometric"))
     private val biometric: BiometricUnlock? = if (Build.VERSION.SDK_INT >= 30)
         BiometricUnlock(biometricSlots, BiometricKeystore(), JniBiometricNative) else null
@@ -137,7 +138,25 @@ class VaultViewModel @JvmOverloads constructor(
         }.getOrDefault(AutoLockSettings.DEFAULT_SECONDS))
     )
 
-    private fun strongBiometricAvailable() = Build.VERSION.SDK_INT >= 30 && BiometricKeystore.available(getApplication())
+    private fun strongBiometricAvailable() = strongBiometricReady
+
+    private fun refreshBiometricAvailability() {
+        if (Build.VERSION.SDK_INT < 30) return
+        val epoch = leases.epoch()
+        viewModelScope.launch {
+            val available = withContext(ioDispatcher) { BiometricKeystore.available(getApplication()) }
+            if (backgrounded || !lifecycleOwners.isActive()) return@launch
+            if (leases.epoch() != epoch) {
+                // A foreground file selection/lock can invalidate the first query.
+                // Refresh its new epoch so first-use availability does not stay unknown.
+                refreshBiometricAvailability()
+                return@launch
+            }
+            strongBiometricReady = available
+            state.value = state.value.copy(biometricAvailable = available,
+                canBiometricUnlock = !newDocument && available && (candidate ?: location)?.let { biometricSlots.exists(it.id) } == true)
+        }
+    }
 
     fun attachBiometricPrompt(owner: Any, prompt: BiometricPromptAdapter) {
         if (biometricPromptOwner !== owner) cancelBiometric()
@@ -157,12 +176,15 @@ class VaultViewModel @JvmOverloads constructor(
 
     fun closeBiometricSettings() { state.value = state.value.copy(biometricSettingsOpen = false) }
 
-    fun cancelBiometric() {
+    private fun invalidateBiometric(): BiometricPromptAdapter? {
         val pending = biometricRequest
         biometricRequest = null
-        biometric?.cancel(); biometricPrompt?.cancel()
+        biometric?.cancel()
         if (pending != null) state.value = state.value.copy(busy = false, biometricSettingsOpen = false)
+        return biometricPrompt
     }
+
+    fun cancelBiometric() { invalidateBiometric()?.cancel() }
 
     fun enrollBiometric(password: ByteArray) = startBiometric(password)
     fun unlockBiometric() = startBiometric(null)
@@ -200,11 +222,11 @@ class VaultViewModel @JvmOverloads constructor(
                         else controller.prepareUnlock(request, data)
                     }
                 }
-                if (!controller.accept(request) {
-                    prompt.authenticate(cipher, enrolling,
+                if (controller.accept(request) {}) {
+                    prompt.authenticate(cipher, enrolling, isCurrent = { controller.accept(request) {} },
                         onResult = { returned -> completeBiometric(request, source, epoch, enrolling, returned) },
                         onError = { biometricFailed(request, epoch) })
-                }) finishBiometric(request)
+                } else finishBiometric(request)
             } catch (_: Exception) { biometricFailed(request, epoch) }
             finally { if (password != null) leases.finishPassword(password) }
         }
@@ -612,6 +634,7 @@ class VaultViewModel @JvmOverloads constructor(
         lifecycleOwners.set(owner, true)
         backgrounded = false
         setForeground(true)
+        refreshBiometricAvailability()
     }
 
     fun onBackground(owner: Any, immediately: Boolean = false) {
@@ -781,7 +804,8 @@ class VaultViewModel @JvmOverloads constructor(
     }
 
     fun lock() {
-        cancelBiometric()
+        val current = leases.lock()
+        val prompt = invalidateBiometric()
         closeBiometricSettings()
         autoLock.cancel()
         autoLockJob?.cancel(); autoLockJob = null
@@ -789,8 +813,8 @@ class VaultViewModel @JvmOverloads constructor(
         state.value.revealed?.fill(0)
         entryCopy.clear()
         generator.clear()
-        val current = leases.lock()
         state.value = lockedState()
+        prompt?.cancel()
         if (current > 0) cleanupScope.launch {
             runCatching { NativeBridge.close(current) }
         }
@@ -804,18 +828,20 @@ class VaultViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
-        cancelBiometric()
+        backgrounded = true
+        val current = leases.lock()
+        val prompt = invalidateBiometric()
         biometricPrompt = null; biometricPromptOwner = null
         clearBackup()
-        backgrounded = true
         autoLock.cancel()
         autoLockJob?.cancel(); autoLockJob = null
         revealGeneration.incrementAndGet()
         state.value.revealed?.fill(0)
         entryCopy.clear()
         generator.clear()
+        state.value = lockedState()
+        prompt?.cancel()
         clipboard.setForeground(clipboardOwner, false)
-        val current = leases.lock()
         if (current > 0) cleanupScope.launch {
             runCatching { NativeBridge.close(current) }
         }

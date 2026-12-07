@@ -10,6 +10,17 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import javax.crypto.CipherSpi
+import javax.crypto.spec.SecretKeySpec
+import java.security.AlgorithmParameters
+import java.security.Key
+import java.security.Provider
+import java.security.SecureRandom
+import java.security.spec.AlgorithmParameterSpec
 
 class BiometricUnlockTest {
     private fun context() = ByteArray(48) { (it + 1).toByte() }
@@ -57,7 +68,7 @@ class BiometricUnlockTest {
         val bytes = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN).put("PQBIOKEY".toByteArray())
             .putShort(1).putShort(1).putShort(1).putShort(1).put(context).put(ByteArray(32) { 7 }).array()
         val native = Native(bytes)
-        val controller = BiometricUnlock(storage, keys, native)
+        val controller = BiometricUnlock(storage, keys, native, java.util.concurrent.Executor { it.run() })
         var current = true
         fun begin(password: ByteArray? = null) = controller.begin("content://vault/1", password) { current }
         fun enroll(): BiometricSlot {
@@ -68,6 +79,41 @@ class BiometricUnlockTest {
             return storage.read("content://vault/1")!!
         }
         fun clean() { dir.deleteRecursively() }
+    }
+
+    /** Real JCE GCM result, paused inside the Cipher provider before returning it. */
+    private class PausingSpi(val delegate: Cipher) : CipherSpi() {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        val output = AtomicReference<ByteArray?>()
+        override fun engineSetMode(mode: String) = Unit
+        override fun engineSetPadding(padding: String) = Unit
+        override fun engineGetBlockSize() = delegate.blockSize
+        override fun engineGetOutputSize(inputLen: Int) = delegate.getOutputSize(inputLen)
+        override fun engineGetIV(): ByteArray = delegate.iv
+        override fun engineGetParameters(): AlgorithmParameters? = delegate.parameters
+        override fun engineInit(opmode: Int, key: Key, random: SecureRandom?) = Unit
+        override fun engineInit(opmode: Int, key: Key, params: AlgorithmParameterSpec?, random: SecureRandom?) = Unit
+        override fun engineInit(opmode: Int, key: Key, params: AlgorithmParameters?, random: SecureRandom?) = Unit
+        override fun engineUpdate(input: ByteArray, inputOffset: Int, inputLen: Int): ByteArray? = delegate.update(input, inputOffset, inputLen)
+        override fun engineUpdate(input: ByteArray, inputOffset: Int, inputLen: Int, output: ByteArray, outputOffset: Int) =
+            delegate.update(input, inputOffset, inputLen, output, outputOffset)
+        override fun engineUpdateAAD(input: ByteArray, inputOffset: Int, inputLen: Int) = delegate.updateAAD(input, inputOffset, inputLen)
+        override fun engineDoFinal(input: ByteArray, inputOffset: Int, inputLen: Int): ByteArray {
+            val result = delegate.doFinal(input, inputOffset, inputLen)
+            output.set(result); entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            return result
+        }
+        override fun engineDoFinal(input: ByteArray, inputOffset: Int, inputLen: Int, output: ByteArray, outputOffset: Int): Int {
+            val result = engineDoFinal(input, inputOffset, inputLen)
+            result.copyInto(output, outputOffset)
+            return result.size
+        }
+    }
+    @Suppress("DEPRECATION")
+    private class PausingCipher(spi: PausingSpi, mode: Int) : Cipher(spi,
+        object : Provider("PQVaultTest", 1.0, "Synthetic pausing JCE wrapper") {}, "AES/GCM/NoPadding") {
+        init { init(mode, SecretKeySpec(ByteArray(32), "AES")) }
     }
 
     @Test fun exactLayoutAadAndMaterialAreAuthenticated() {
@@ -124,7 +170,7 @@ class BiometricUnlockTest {
             val original = f.enroll().encode()
             // The native fixture returns a new secret buffer on this second enrollment.
             val native = Native(material(f.context))
-            val controller = BiometricUnlock(f.storage, f.keys, native)
+            val controller = BiometricUnlock(f.storage, f.keys, native, java.util.concurrent.Executor { it.run() })
             val request = controller.begin("content://vault/1", byteArrayOf(9)) { true }
             val cipher = controller.prepareEnrollment(request, 3, f.context)
             controller.cancel()
@@ -208,7 +254,7 @@ class BiometricUnlockTest {
                 override fun commit(id: String, staging: java.io.File) { fail("Stale encrypted slot was published") }
             }
             val native = Native(material(f.context))
-            controller = BiometricUnlock(storage, f.keys, native)
+            controller = BiometricUnlock(storage, f.keys, native, java.util.concurrent.Executor { it.run() })
             val request = controller.begin("content://vault/1", byteArrayOf(2)) { true }
             val cipher = controller.prepareEnrollment(request, 3, f.context)
             rejected { controller.completeEnrollment(request, cipher) }
@@ -307,5 +353,175 @@ class BiometricUnlockTest {
             if (reopened > 0) NativeBridge.close(reopened)
             directory.deleteRecursively()
         }
+    }
+
+    @Test fun blockingKeyCreationCannotDelayCancellationOrPendingMaterialWipe() {
+        val f = Fixture()
+        val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        val cancelled = CountDownLatch(1); val deleted = CountDownLatch(1)
+        val keys = object : BiometricKeys by f.keys {
+            override fun create(): BiometricEncryption {
+                entered.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                return f.keys.create()
+            }
+            override fun delete(id: ByteArray) { f.keys.delete(id); deleted.countDown() }
+        }
+        val controller = BiometricUnlock(f.storage, keys, f.native)
+        val request = controller.begin("content://vault/1", byteArrayOf(7)) { true }
+        val failure = AtomicReference<Throwable?>()
+        val worker = thread(isDaemon = true) {
+            try { controller.prepareEnrollment(request, 3, f.context) } catch (error: Throwable) { failure.set(error) }
+        }
+        var canceller: Thread? = null
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            canceller = thread(isDaemon = true) { controller.cancel(); cancelled.countDown() }
+            assertTrue("Cancellation waited for blocking Keystore creation", cancelled.await(1, TimeUnit.SECONDS))
+            assertTrue("Pending material survived cancellation", f.bytes.all { it == 0.toByte() })
+            release.countDown(); worker.join(5000)
+            assertFalse(worker.isAlive); assertNotNull("Late key result was accepted", failure.get())
+            assertTrue("Late-created key was orphaned", deleted.await(5, TimeUnit.SECONDS))
+            assertNull(f.storage.read("content://vault/1"))
+        } finally {
+            release.countDown(); worker.join(5000); canceller?.join(5000)
+            controller.finish(request); f.clean()
+        }
+    }
+
+    @Test fun staleKeyCreationReturnCannotInstallCipherOrRetainNewAlias() {
+        val f = Fixture()
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val deleted = CountDownLatch(1)
+        val current = java.util.concurrent.atomic.AtomicBoolean(true)
+        val keys = object : BiometricKeys by f.keys {
+            override fun create(): BiometricEncryption {
+                entered.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                return f.keys.create()
+            }
+            override fun delete(id: ByteArray) { f.keys.delete(id); deleted.countDown() }
+        }
+        val controller = BiometricUnlock(f.storage, keys, f.native)
+        val request = controller.begin("content://vault/1", byteArrayOf(7)) { current.get() }
+        val failure = AtomicReference<Throwable?>()
+        val worker = thread(isDaemon = true) {
+            try { controller.prepareEnrollment(request, 3, f.context) } catch (error: Throwable) { failure.set(error) }
+        }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            current.set(false); release.countDown(); worker.join(5000)
+            assertFalse(worker.isAlive)
+            assertNotNull("Stale key result installed a cipher", failure.get())
+            assertTrue("Stale new alias was not deleted", deleted.await(5, TimeUnit.SECONDS))
+            assertTrue(f.bytes.all { it == 0.toByte() })
+            assertNull(f.storage.read("content://vault/1"))
+        } finally { release.countDown(); worker.join(5000); controller.finish(request); f.clean() }
+    }
+
+    @Test fun blockingAliasDeletionIsDetachedFromCancellationAndRequestInvalidation() {
+        val f = Fixture()
+        val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        val cancelled = CountDownLatch(1); val deleted = CountDownLatch(1)
+        val keys = object : BiometricKeys by f.keys {
+            override fun delete(id: ByteArray) {
+                entered.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                f.keys.delete(id); deleted.countDown()
+            }
+        }
+        val controller = BiometricUnlock(f.storage, keys, f.native)
+        val request = controller.begin("content://vault/1", byteArrayOf(7)) { true }
+        var canceller: Thread? = null
+        try {
+            controller.prepareEnrollment(request, 3, f.context)
+            canceller = thread(isDaemon = true) { controller.cancel(); cancelled.countDown() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue("Cancellation waited for blocking alias deletion", cancelled.await(1, TimeUnit.SECONDS))
+            assertTrue(f.bytes.all { it == 0.toByte() })
+            assertFalse(controller.accept(request) { fail("Cancelled request admitted") })
+            release.countDown(); assertTrue(deleted.await(5, TimeUnit.SECONDS))
+        } finally { release.countDown(); canceller?.join(5000); controller.finish(request); f.clean() }
+    }
+
+    @Test fun blockingExistingKeyLookupCannotDelayCancellationOrAcceptLateCipher() {
+        val f = Fixture(); val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val keys = object : BiometricKeys by f.keys {
+            override fun decrypt(slot: BiometricSlot): Cipher {
+                entered.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                return f.keys.decrypt(slot)
+            }
+        }
+        f.enroll()
+        val controller = BiometricUnlock(f.storage, keys, f.native)
+        val request = controller.begin("content://vault/1") { true }
+        val failure = AtomicReference<Throwable?>()
+        val worker = thread(isDaemon = true) {
+            try { controller.prepareUnlock(request, f.context) } catch (error: Throwable) { failure.set(error) }
+        }
+        var canceller: Thread? = null
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            canceller = thread(isDaemon = true) { controller.cancel(); cancelled.countDown() }
+            assertTrue("Cancellation waited for existing-key lookup", cancelled.await(1, TimeUnit.SECONDS))
+            release.countDown(); worker.join(5000)
+            assertFalse(worker.isAlive); assertNotNull(failure.get())
+            assertEquals(0, f.native.opens)
+            assertEquals(0, f.keys.deleted.size) // Existing slot key retained.
+        } finally { release.countDown(); worker.join(5000); canceller?.join(5000); controller.finish(request); f.clean() }
+    }
+
+    @Test fun stalledEncryptionDoFinalCannotDelayWipeOrPublishReturnedCiphertext() {
+        val f = Fixture(); lateinit var spi: PausingSpi
+        val keys = object : BiometricKeys by f.keys {
+            override fun create(): BiometricEncryption {
+                val encryption = f.keys.create()
+                spi = PausingSpi(encryption.cipher)
+                return BiometricEncryption(encryption.keyId, PausingCipher(spi, Cipher.ENCRYPT_MODE))
+            }
+        }
+        val controller = BiometricUnlock(f.storage, keys, f.native)
+        val request = controller.begin("content://vault/1", byteArrayOf(7)) { true }
+        val cipher = controller.prepareEnrollment(request, 3, f.context)
+        val failure = AtomicReference<Throwable?>(); val cancelled = CountDownLatch(1)
+        val worker = thread(isDaemon = true) {
+            try { controller.completeEnrollment(request, cipher) } catch (error: Throwable) { failure.set(error) }
+        }
+        var canceller: Thread? = null
+        try {
+            assertTrue(spi.entered.await(5, TimeUnit.SECONDS))
+            canceller = thread(isDaemon = true) { controller.cancel(); cancelled.countDown() }
+            assertTrue("Cancellation waited for encryption doFinal", cancelled.await(1, TimeUnit.SECONDS))
+            assertTrue(f.bytes.all { it == 0.toByte() })
+            spi.release.countDown(); worker.join(5000)
+            assertFalse(worker.isAlive); assertNotNull(failure.get())
+            assertNull(f.storage.read("content://vault/1"))
+        } finally { spi.release.countDown(); worker.join(5000); canceller?.join(5000); controller.finish(request); f.clean() }
+    }
+
+    @Test fun plaintextReturningFromStalledDecryptAfterCancellationIsWipedBeforeNativeUse() {
+        val f = Fixture(); lateinit var spi: PausingSpi
+        val keys = object : BiometricKeys by f.keys {
+            override fun decrypt(slot: BiometricSlot): Cipher {
+                spi = PausingSpi(f.keys.decrypt(slot))
+                return PausingCipher(spi, Cipher.DECRYPT_MODE)
+            }
+        }
+        f.enroll()
+        val controller = BiometricUnlock(f.storage, keys, f.native)
+        val request = controller.begin("content://vault/1") { true }
+        val cipher = controller.prepareUnlock(request, f.context)
+        val failure = AtomicReference<Throwable?>(); val cancelled = CountDownLatch(1)
+        val worker = thread(isDaemon = true) {
+            try { controller.completeUnlock(request, cipher) } catch (error: Throwable) { failure.set(error) }
+        }
+        var canceller: Thread? = null
+        try {
+            assertTrue(spi.entered.await(5, TimeUnit.SECONDS))
+            assertTrue(spi.output.get()!!.any { it != 0.toByte() })
+            canceller = thread(isDaemon = true) { controller.cancel(); cancelled.countDown() }
+            assertTrue("Cancellation waited for decrypt doFinal", cancelled.await(1, TimeUnit.SECONDS))
+            spi.release.countDown(); worker.join(5000)
+            assertFalse(worker.isAlive); assertNotNull(failure.get())
+            assertTrue("Returned original plaintext was retained", spi.output.get()!!.all { it == 0.toByte() })
+            assertEquals(0, f.native.opens); assertEquals(0, f.keys.deleted.size)
+        } finally { spi.release.countDown(); worker.join(5000); canceller?.join(5000); controller.finish(request); f.clean() }
     }
 }

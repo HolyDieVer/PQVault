@@ -8,44 +8,66 @@ import androidx.annotation.RequiresApi
 import javax.crypto.Cipher
 
 interface BiometricPromptAdapter {
-    fun authenticate(cipher: Cipher, enrolling: Boolean, onResult: (Cipher?) -> Unit, onError: () -> Unit)
+    fun authenticate(cipher: Cipher, enrolling: Boolean, isCurrent: () -> Boolean, onResult: (Cipher?) -> Unit, onError: () -> Unit)
     fun cancel()
 }
 
 /** Activity-owned adapter. Cancellation invalidates callbacks before dismissing the platform prompt. */
 @RequiresApi(30)
-class BiometricPromptController(private val activity: Activity) : BiometricPromptAdapter {
+class BiometricPromptController(private val activity: Activity,
+    private val executor: java.util.concurrent.Executor = BiometricPlatformWork.executor) : BiometricPromptAdapter {
+    private val guard = Any()
     private var generation = 0L
     private var signal: CancellationSignal? = null
 
-    override fun authenticate(cipher: Cipher, enrolling: Boolean, onResult: (Cipher?) -> Unit, onError: () -> Unit) {
+    override fun authenticate(cipher: Cipher, enrolling: Boolean, isCurrent: () -> Boolean, onResult: (Cipher?) -> Unit, onError: () -> Unit) {
         cancel()
-        val request = generation
         val cancellation = CancellationSignal()
-        signal = cancellation
+        if (!isCurrent()) return
+        val request = synchronized(guard) {
+            signal = cancellation
+            generation
+        }
+        fun valid() = synchronized(guard) { generation == request && signal === cancellation } && isCurrent()
         val crypto = BiometricPrompt.CryptoObject(cipher)
-        val prompt = BiometricPrompt.Builder(activity)
-            .setTitle(if (enrolling) "Налаштувати біометрію PQVault" else "Розблокувати PQVault")
-            .setSubtitle("Підтвердьте сильною біометрією")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButton("Скасувати", activity.mainExecutor) { _, _ ->
-                if (generation == request) { cancel(); onError() }
-            }.build()
-        try {
-            prompt.authenticate(crypto, cancellation, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    if (generation != request || cancellation.isCanceled) return
-                    signal = null; generation++
-                    // Both the platform adapter and pure controller reject a substituted/missing cipher.
-                    val returned = result.cryptoObject?.cipher
-                    if (returned === cipher) onResult(returned) else onError()
-                }
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    if (generation != request) return
-                    cancel(); onError()
-                }
-            })
-        } catch (_: Exception) { if (generation == request) { cancel(); onError() } }
+        executor.execute {
+            if (!valid()) return@execute
+            try {
+                val prompt = BiometricPrompt.Builder(activity)
+                    .setTitle(if (enrolling) "Налаштувати біометрію PQVault" else "Розблокувати PQVault")
+                    .setSubtitle("Підтвердьте сильною біометрією")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .setNegativeButton("Скасувати", activity.mainExecutor) { _, _ ->
+                        if (valid()) { cancel(); onError() }
+                    }.build()
+                if (!valid()) return@execute
+                prompt.authenticate(crypto, cancellation, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        if (!valid()) return
+                        val accepted = synchronized(guard) {
+                            if (generation != request || signal !== cancellation) false
+                            else { signal = null; generation++; true }
+                        }
+                        if (!accepted || !isCurrent()) return
+                        // The original Cipher identifies the auth-bound operation; the
+                        // controller must still execute its real authorized doFinal.
+                        val returned = result.cryptoObject?.cipher
+                        if (returned === cipher) onResult(returned) else onError()
+                    }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        if (!valid()) return
+                        cancel(); onError()
+                    }
+                })
+            } catch (_: Exception) {
+                activity.mainExecutor.execute { if (valid()) { cancel(); onError() } }
+            }
+        }
     }
-    override fun cancel() { generation++; signal?.cancel(); signal = null }
+
+    override fun cancel() {
+        val previous = synchronized(guard) { generation++; signal.also { signal = null } }
+        // CancellationSignal.cancel may synchronously call Binder; never run it on lifecycle/Main.
+        if (previous != null) executor.execute { runCatching { previous.cancel() } }
+    }
 }

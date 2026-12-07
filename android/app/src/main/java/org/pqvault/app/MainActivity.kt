@@ -96,9 +96,9 @@ class MainActivity : ComponentActivity() {
     // Dispose secret UI immediately; the ViewModel enforces the background grace deadline.
     override fun onStop() {
         foreground = false
+        content.disposeComposition()
         vault.onBackground(foregroundOwner, immediately = isFinishing)
         vault.detachBiometricPrompt(foregroundOwner)
-        content.disposeComposition()
         super.onStop()
     }
 
