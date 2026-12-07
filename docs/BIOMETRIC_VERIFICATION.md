@@ -51,7 +51,10 @@ queued IO, corruption/bounds і actual JNI slot roundtrip.
 
 Незалежні task reviews native/Sonar/UI погоджено. Android review знайшло
 блокуючі Keystore виклики під cancellation guard; виправлено в e0bb231
-і scoped re-review погоджено. Загальне рев'ю гілки перед передачею виконується окремо.
+і scoped re-review погоджено. Загальне рев'ю всього діапазону
+f6afd74..d29b25f завершено: code/build готові, Critical/Important findings немає.
+Minor actual ViewModel dispatcher/mutex coverage gap залишається явно позначеним;
+device acceptance і fresh Cloud analysis непідтверджені.
 
 Попередню full APK збірку навмисно зупинено SIGINT(exit130) для IPC fix; її лог
 build-before-ipc-fix.log не є успішною перевіркою. Final build.log завершився exit0.
