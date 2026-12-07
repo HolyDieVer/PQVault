@@ -1,0 +1,311 @@
+package org.pqvault.app
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+class BiometricUnlockTest {
+    private fun context() = ByteArray(48) { (it + 1).toByte() }
+    private fun material(context: ByteArray) = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
+        .put("PQBIOKEY".toByteArray()).putShort(1).putShort(1).putShort(1).putShort(1)
+        .put(context).put(ByteArray(32) { 7 }).array()
+    private fun rejected(action: () -> Unit) {
+        try { action(); fail("Rejected operation succeeded") } catch (_: IllegalArgumentException) { }
+        catch (_: IllegalStateException) { } catch (_: java.security.GeneralSecurityException) { }
+    }
+    private class Keys : BiometricKeys {
+        val keys = mutableMapOf<String, SecretKey>()
+        var creates = 0
+        val deleted = mutableListOf<String>()
+        override fun create(): BiometricEncryption {
+            creates++
+            val id = ByteArray(16) { (creates + it).toByte() }
+            val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            keys[BiometricSlot.keyHex(id)] = key
+            return BiometricEncryption(id, Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) })
+        }
+        override fun decrypt(slot: BiometricSlot): Cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, keys.getValue(BiometricSlot.keyHex(slot.keyId)), GCMParameterSpec(128, slot.iv))
+        }
+        override fun delete(id: ByteArray) { deleted += BiometricSlot.keyHex(id); keys.remove(BiometricSlot.keyHex(id)) }
+    }
+    private class Native(val material: ByteArray) : BiometricNative {
+        var enrolls = 0; var opens = 0; val closed = mutableListOf<Long>()
+        var onEnroll: (() -> Unit)? = null; var onOpen: (() -> Unit)? = null
+        var failMaster = false
+        override fun enroll(handle: Long, data: ByteArray, password: ByteArray): ByteArray {
+            enrolls++; password.fill(0); onEnroll?.invoke()
+            check(!failMaster) { "Wrong master" }
+            return material
+        }
+        override fun unlock(data: ByteArray, material: ByteArray): Long {
+            opens++; material.fill(0); onOpen?.invoke(); return 7
+        }
+        override fun close(handle: Long) { closed += handle }
+    }
+    private class Fixture {
+        val dir = Files.createTempDirectory("pqvault-biometrics-").toFile()
+        val storage = BiometricSlotStorage(dir)
+        val keys = Keys(); val context = ByteArray(48) { (it + 1).toByte() }
+        val bytes = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN).put("PQBIOKEY".toByteArray())
+            .putShort(1).putShort(1).putShort(1).putShort(1).put(context).put(ByteArray(32) { 7 }).array()
+        val native = Native(bytes)
+        val controller = BiometricUnlock(storage, keys, native)
+        var current = true
+        fun begin(password: ByteArray? = null) = controller.begin("content://vault/1", password) { current }
+        fun enroll(): BiometricSlot {
+            val request = begin(byteArrayOf(1))
+            val cipher = controller.prepareEnrollment(request, 3, context)
+            assertTrue(controller.completeEnrollment(request, cipher))
+            controller.finish(request)
+            return storage.read("content://vault/1")!!
+        }
+        fun clean() { dir.deleteRecursively() }
+    }
+
+    @Test fun exactLayoutAadAndMaterialAreAuthenticated() {
+        val context = context(); val id = ByteArray(16) { it.toByte() }; val iv = ByteArray(12) { 4 }
+        val header = BiometricSlot.header(id, context, iv)
+        assertEquals(92, header.size)
+        assertArrayEquals("PQBIOSLT".toByteArray(), header.copyOfRange(0, 8))
+        assertEquals(112, ByteBuffer.wrap(header, 88, 4).order(ByteOrder.LITTLE_ENDIAN).int)
+        assertArrayEquals("pqvault/biometric-slot/v1\u0000".toByteArray() + header, BiometricSlot.aad(header))
+        val encoded = header + ByteArray(112)
+        assertEquals(204, BiometricSlot.parse(encoded).encode().size)
+        BiometricSlot.validateMaterial(material(context), context)
+        rejected { BiometricSlot.validateMaterial(material(context), ByteArray(48)) }
+        rejected { BiometricSlot.validateMaterial(material(context).copyOf(97), context) }
+    }
+    @Test fun boundedReaderRejectsTruncationExtraBytesUnknownIdsAndLengths() {
+        val encoded = BiometricSlot.header(ByteArray(16), context(), ByteArray(12)) + ByteArray(112)
+        for (size in listOf(0, 203, 205, 10000)) rejected {
+            BiometricSlot.read(ByteArrayInputStream(encoded.copyOf(size)))
+        }
+        for (at in listOf(0, 8, 10, 88, 91)) {
+            val damaged = encoded.copyOf(); damaged[at] = (damaged[at].toInt() xor 8).toByte()
+            rejected { BiometricSlot.parse(damaged) }
+        }
+        rejected { BiometricSlotStorage.locator("x".repeat(8193)) }
+    }
+    @Test fun freshMasterProofPrecedesKeyGenerationAndErrorWipesPassword() {
+        val f = Fixture()
+        try {
+            f.native.failMaster = true
+            val password = byteArrayOf(9); val request = f.begin(password)
+            rejected { f.controller.prepareEnrollment(request, 3, f.context) }
+            f.controller.finish(request)
+            assertEquals(0, f.keys.creates); assertArrayEquals(byteArrayOf(0), password)
+            assertNull(f.storage.read("content://vault/1"))
+        } finally { f.clean() }
+    }
+    @Test fun missingOrDifferentCipherCannotPublishOrReachNative() {
+        val f = Fixture()
+        try {
+            val slot = f.enroll()
+            for (returned in listOf(null, Cipher.getInstance("AES/GCM/NoPadding"))) {
+                val request = f.begin(); f.controller.prepareUnlock(request, f.context)
+                rejected { f.controller.completeUnlock(request, returned) }
+                f.controller.finish(request)
+            }
+            assertEquals(0, f.native.opens)
+            assertArrayEquals(slot.encode(), f.storage.read("content://vault/1")!!.encode())
+        } finally { f.clean() }
+    }
+    @Test fun cancelledEnrollmentWipesPendingMaterialAndCannotReplaceCompletedSlot() {
+        val f = Fixture()
+        try {
+            val original = f.enroll().encode()
+            // The native fixture returns a new secret buffer on this second enrollment.
+            val native = Native(material(f.context))
+            val controller = BiometricUnlock(f.storage, f.keys, native)
+            val request = controller.begin("content://vault/1", byteArrayOf(9)) { true }
+            val cipher = controller.prepareEnrollment(request, 3, f.context)
+            controller.cancel()
+            assertTrue(native.material.all { it == 0.toByte() })
+            rejected { controller.completeEnrollment(request, cipher) }
+            assertArrayEquals(original, f.storage.read("content://vault/1")!!.encode())
+            assertEquals(1, f.keys.deleted.size)
+        } finally { f.clean() }
+    }
+    @Test fun providerAndNativeReturningAfterCancellationCannotGenerateKeyOrAdmitHandle() {
+        val f = Fixture()
+        try {
+            val password = byteArrayOf(9); val request = f.begin(password)
+            f.controller.cancel() // Simulates file provider returning after lock/background/rotation.
+            rejected { f.controller.prepareEnrollment(request, 3, f.context) }
+            assertEquals(0, f.native.enrolls); assertEquals(0, f.keys.creates)
+            val next = f.begin(byteArrayOf(9)); f.native.onEnroll = { f.controller.cancel() }
+            rejected { f.controller.prepareEnrollment(next, 3, f.context) }
+            assertTrue(f.bytes.all { it == 0.toByte() }); assertEquals(0, f.keys.creates)
+        } finally { f.clean() }
+    }
+    @Test fun decryptedMaterialIsWipedAndStaleNativeHandleIsClosed() {
+        val f = Fixture()
+        try {
+            f.enroll()
+            val request = f.begin(); val cipher = f.controller.prepareUnlock(request, f.context)
+            f.native.onOpen = { f.current = false }
+            rejected { f.controller.completeUnlock(request, cipher) }
+            assertEquals(listOf(7L), f.native.closed)
+            assertFalse(f.controller.accept(request) { fail("Stale session admitted") })
+        } finally { f.clean() }
+    }
+    @Test fun requestReplacementWipesOriginalPasswordAndRejectsLateCipher() {
+        val f = Fixture()
+        try {
+            val password = byteArrayOf(4); val previous = f.begin(password)
+            val next = f.begin(byteArrayOf(5))
+            assertArrayEquals(byteArrayOf(0), password)
+            rejected { f.controller.prepareEnrollment(previous, 3, f.context) }
+            f.controller.finish(previous)
+            assertTrue(f.controller.accept(next) {})
+            f.controller.cancel()
+        } finally { f.clean() }
+    }
+    @Test fun headerTamperContextMismatchAndReplacementAesKeyCannotDecrypt() {
+        val f = Fixture()
+        try {
+            val slot = f.enroll()
+            val id = BiometricSlot.keyHex(slot.keyId)
+            val originalKey = f.keys.keys.getValue(id)
+            val tampered = slot.encode(); tampered[28] = (tampered[28].toInt() xor 1).toByte()
+            f.storage.commit("content://vault/1", f.storage.stage("content://vault/1", tampered))
+            val request = f.begin()
+            rejected { f.controller.prepareUnlock(request, f.context) }
+            f.controller.finish(request)
+            val altered = slot.encode(); altered[12] = (altered[12].toInt() xor 1).toByte()
+            f.keys.keys[BiometricSlot.keyHex(altered.copyOfRange(12, 28))] = originalKey
+            f.storage.commit("content://vault/1", f.storage.stage("content://vault/1", altered))
+            val aadRequest = f.begin(); val cipher = f.controller.prepareUnlock(aadRequest, f.context)
+            rejected { f.controller.completeUnlock(aadRequest, cipher) }; f.controller.finish(aadRequest)
+            f.storage.commit("content://vault/1", f.storage.stage("content://vault/1", slot.encode()))
+            f.keys.keys[id] = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val replacement = f.begin(); val wrong = f.controller.prepareUnlock(replacement, f.context)
+            rejected { f.controller.completeUnlock(replacement, wrong) }; f.controller.finish(replacement)
+            assertEquals(0, f.native.opens)
+        } finally { f.clean() }
+    }
+
+    @Test fun cancellationDuringEncryptedStagingCannotPublishAndRemovesOnlyNewKeyAndStaging() {
+        val f = Fixture()
+        try {
+            val original = f.enroll().encode()
+            lateinit var controller: BiometricUnlock
+            val storage = object : BiometricSlots by f.storage {
+                override fun stage(id: String, encrypted: ByteArray): java.io.File {
+                    val staging = f.storage.stage(id, encrypted)
+                    assertEquals(204, staging.length().toInt())
+                    controller.cancel() // Lock after fsync, before atomic commit.
+                    return staging
+                }
+                override fun commit(id: String, staging: java.io.File) { fail("Stale encrypted slot was published") }
+            }
+            val native = Native(material(f.context))
+            controller = BiometricUnlock(storage, f.keys, native)
+            val request = controller.begin("content://vault/1", byteArrayOf(2)) { true }
+            val cipher = controller.prepareEnrollment(request, 3, f.context)
+            rejected { controller.completeEnrollment(request, cipher) }
+            assertArrayEquals(original, f.storage.read("content://vault/1")!!.encode())
+            assertTrue(native.material.all { it == 0.toByte() })
+            assertEquals(1, f.keys.deleted.size)
+            assertEquals(1, f.dir.listFiles()!!.size) // Only the previous completed slot remains.
+        } finally { f.clean() }
+    }
+
+    @Test fun realDecryptCallsNativeOnlyOnceAndSuccessfulAdmissionStillRequiresCurrentRequest() {
+        val f = Fixture()
+        try {
+            f.enroll()
+            val request = f.begin(); val cipher = f.controller.prepareUnlock(request, f.context)
+            assertEquals(7L, f.controller.completeUnlock(request, cipher))
+            assertEquals(1, f.native.opens)
+            var admitted = false
+            assertTrue(f.controller.accept(request) { admitted = true })
+            assertTrue(admitted)
+            rejected { f.controller.completeUnlock(request, cipher) }
+            assertEquals(1, f.native.opens)
+            f.controller.finish(request)
+            assertFalse(f.controller.accept(request) { fail("Finished request admitted") })
+        } finally { f.clean() }
+    }
+
+    @Test fun sourceEpochAndForegroundInvalidationEachRejectLateCallbackAndWipePendingMaterial() {
+        for (boundary in listOf("source", "epoch", "background", "manual-lock", "rotation")) {
+            val f = Fixture()
+            try {
+                val leases = NativeSessionLease()
+                val epoch = leases.epoch(); assertTrue(leases.register(3, epoch))
+                val expected = VaultLocation("content://vault/1", "Test.pqv")
+                var source = expected; var foreground = true
+                val request = f.controller.begin(expected.id, byteArrayOf(2)) {
+                    leases.epoch() == epoch && leases.current() == 3L && source === expected && foreground
+                }
+                val cipher = f.controller.prepareEnrollment(request, 3, f.context)
+                when (boundary) {
+                    "source" -> source = VaultLocation("content://vault/2", "Other.pqv")
+                    "epoch" -> leases.invalidatePending()
+                    "background" -> { foreground = false; f.controller.cancel() }
+                    "manual-lock" -> { f.controller.cancel(); leases.lock() }
+                    "rotation" -> f.controller.cancel()
+                }
+                rejected { f.controller.completeEnrollment(request, cipher) }
+                f.controller.finish(request)
+                assertTrue("Pending material retained after $boundary", f.bytes.all { it == 0.toByte() })
+                assertNull(f.storage.read("content://vault/1"))
+                assertEquals(1, f.keys.deleted.size)
+                assertEquals(0, f.native.opens)
+            } finally { f.clean() }
+        }
+    }
+
+    @Test fun actualJniMasterProofEncryptedSlotAndNativeReopenConsumeOriginalMaterialArrays() {
+        val directory = Files.createTempDirectory("pqvault-biometric-jni-").toFile()
+        val slots = BiometricSlotStorage(directory); val keys = Keys()
+        val master = "biometric-controller-test-only"
+        var handle = NativeBridge.create(master.toByteArray())
+        var reopened = 0L
+        var exported: ByteArray? = null; var decrypted: ByteArray? = null
+        val native = object : BiometricNative {
+            override fun enroll(handle: Long, data: ByteArray, password: ByteArray): ByteArray =
+                NativeBridge.biometricEnroll(handle, data, password).also { exported = it }
+            override fun unlock(data: ByteArray, material: ByteArray): Long {
+                decrypted = material
+                return NativeBridge.biometricUnlock(data, material)
+            }
+            override fun close(handle: Long) = NativeBridge.close(handle)
+        }
+        val controller = BiometricUnlock(slots, keys, native)
+        try {
+            val data = NativeBridge.save(handle)
+            val wrong = byteArrayOf(9); val rejectedRequest = controller.begin("jni-fixture", wrong) { true }
+            rejected { controller.prepareEnrollment(rejectedRequest, handle, data) }
+            controller.finish(rejectedRequest)
+            assertArrayEquals(byteArrayOf(0), wrong); assertEquals(0, keys.creates)
+            val password = master.toByteArray(); val enrollment = controller.begin("jni-fixture", password) { true }
+            val encrypt = controller.prepareEnrollment(enrollment, handle, data)
+            assertTrue(password.all { it == 0.toByte() }); assertEquals(96, exported!!.size)
+            assertTrue(controller.completeEnrollment(enrollment, encrypt)); controller.finish(enrollment)
+            assertTrue(exported!!.all { it == 0.toByte() })
+            NativeBridge.close(handle); handle = 0
+            val request = controller.begin("jni-fixture") { true }
+            val cipher = controller.prepareUnlock(request, data)
+            reopened = controller.completeUnlock(request, cipher)
+            assertTrue(reopened > 0)
+            assertTrue(NativeBridge.snapshot(reopened).contains("categories"))
+            assertTrue(decrypted!!.all { it == 0.toByte() })
+            controller.finish(request)
+        } finally {
+            controller.cancel()
+            if (handle > 0) NativeBridge.close(handle)
+            if (reopened > 0) NativeBridge.close(reopened)
+            directory.deleteRecursively()
+        }
+    }
+}

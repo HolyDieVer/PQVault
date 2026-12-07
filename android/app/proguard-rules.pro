@@ -11,3 +11,5 @@
 -keep,allowobfuscation class org.pqvault.app.PasswordClipboard { *; }
 -keep,allowobfuscation class org.pqvault.app.VaultViewModel { *; }
 -keep,allowobfuscation class org.pqvault.app.VaultViewModel$* { *; }
+-keep,allowobfuscation class org.pqvault.app.BiometricUnlock { *; }
+-keep,allowobfuscation class org.pqvault.app.BiometricUnlock$Request { *; }

@@ -17,6 +17,7 @@ BYTES_TO_HANDLE = "([B)J"
 HANDLE_STRING_TO_VOID = "(JLjava/lang/String;)V"
 NATIVE = {
     "create": BYTES_TO_HANDLE, "unlock": "([B[B)J", "snapshot": "(J)Ljava/lang/String;",
+    "biometricEnroll": "(J[B[B)[B", "biometricUnlock": "([B[B)J",
     "upsert": HANDLE_STRING_TO_VOID, "remove": HANDLE_STRING_TO_VOID,
     "reveal": "(JLjava/lang/String;)[B", "generatePassword": "(II)[B",
     "addCategory": "(JLjava/lang/String;)Ljava/lang/String;",
@@ -29,6 +30,10 @@ WIPE = {
     "PasswordClipboard": {"copy": "([B)Z"},
     "VaultViewModel": {"hideSecret": "()V", "lock": "()V"},
     "VaultSessionSaver": {"snapshot": "(JJ)[B"},
+    "BiometricUnlock": {"finish": "(Lorg/pqvault/app/BiometricUnlock$Request;)V", "cancel": "()V",
+                        "prepareEnrollment": "(Lorg/pqvault/app/BiometricUnlock$Request;J[B)Ljavax/crypto/Cipher;",
+                        "completeEnrollment": "(Lorg/pqvault/app/BiometricUnlock$Request;Ljavax/crypto/Cipher;)Z",
+                        "completeUnlock": "(Lorg/pqvault/app/BiometricUnlock$Request;Ljavax/crypto/Cipher;)J"},
 }
 ABIS = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86": (1, 3), "x86_64": (2, 62)}
 ELF_LAYOUT = {2: ("Q", 32, 54, 56, 48), 1: ("I", 28, 42, 32, 28)}
@@ -237,6 +242,9 @@ class Contract:
     def find(self, short, name, signature):
         original = "org.pqvault.app."+short
         require(original in self.names, "R8 mapping missing "+original)
+        # Preserved wipe methods can take obfuscated app-owned parameter classes.
+        signature = re.sub(r"Lorg/pqvault/app/[^;]+;", lambda match:
+                           self.names.get(match[0][1:-1].replace("/", "."), match[0]), signature)
         for renamed in self.renamed.get((original,name), {name}):
             found = self.defs.get((self.names[original],renamed,signature))
             if found: return found
@@ -289,12 +297,13 @@ def self_test(dexes, names):
         changed=encode(flags & ~flag, end-at)
         require(len(changed)==end-at,"Mutation changes integer width")
         data[at:end]=changed; cases.append((dex,data,expected))
-    dex,index=wipe; data=bytearray(dex.data)
-    for at,size,target in dex.invokes(index):
-        ref=dex.refs[target]
-        if (ref[0]=="Ljava/util/Arrays;" and ref[1]=="fill") or (ref in good.defs and good.fills(good.defs[ref])):
-            data[at:at+size*2]=b"\0"*(size*2)
-    cases.append((dex,data,"Byte-array wipe"))
+    for method in (wipe, good.find("BiometricUnlock", "cancel", "()V")):
+        dex,index=method; data=bytearray(dex.data)
+        for at,size,target in dex.invokes(index):
+            ref=dex.refs[target]
+            if (ref[0]=="Ljava/util/Arrays;" and ref[1]=="fill") or (ref in good.defs and good.fills(good.defs[ref])):
+                data[at:at+size*2]=b"\0"*(size*2)
+        cases.append((dex,data,"Byte-array wipe"))
     for replaced,data,expected in cases:
         mutated=[Dex(repair(data)) if dex is replaced else dex for dex in dexes]
         try: Contract(mutated,names).validate()
