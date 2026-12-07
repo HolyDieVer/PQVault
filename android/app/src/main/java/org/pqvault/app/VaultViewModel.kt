@@ -201,7 +201,7 @@ class VaultViewModel @JvmOverloads constructor(
         } catch (error: Exception) {
             if (password != null) leases.finishPassword(password)
             val failure = BiometricFailure.at(BiometricStage.FileRead, error)
-            Log.w("PQVaultBiometric", failure.diagnostic(enrolling))
+            Log.w("PQVaultBiometric", AndroidBiometricDiagnostics.format(failure, enrolling))
             state.value = state.value.copy(error = failure.userMessage(enrolling))
             return
         }
@@ -268,7 +268,7 @@ class VaultViewModel @JvmOverloads constructor(
     private fun biometricFailed(request: BiometricUnlock.Request, epoch: Long, error: Throwable) {
         if (biometricRequest === request && leases.epoch() == epoch && !backgrounded) {
             val failure = BiometricFailure.at(request.stage, error)
-            Log.w("PQVaultBiometric", failure.diagnostic(request.enrolling))
+            Log.w("PQVaultBiometric", AndroidBiometricDiagnostics.format(failure, request.enrolling))
             state.value = state.value.copy(busy = false, error = failure.userMessage(request.enrolling), notice = null)
         }
         finishBiometric(request)

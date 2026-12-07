@@ -56,24 +56,13 @@ class BiometricPromptController(private val activity: Activity,
                     }
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                         if (!valid()) return
-                        cancel(); onError(platformFailure(errorCode))
+                        cancel(); onError(BiometricFailure.prompt(errorCode))
                     }
                 })
             } catch (error: Exception) {
                 activity.mainExecutor.execute { if (valid()) { cancel(); onError(BiometricFailure.at(BiometricStage.Prompt, error)) } }
             }
         }
-    }
-
-    private fun platformFailure(code: Int): BiometricFailure {
-        val problem = when (code) {
-            BiometricPrompt.BIOMETRIC_ERROR_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> BiometricProblem.Cancelled
-            BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE, BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
-            BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS -> BiometricProblem.Unavailable
-            BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT, BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> BiometricProblem.LockedOut
-            else -> BiometricProblem.Failed
-        }
-        return BiometricFailure(BiometricStage.Prompt, problem, platformCode = code)
     }
 
     override fun cancel() {
