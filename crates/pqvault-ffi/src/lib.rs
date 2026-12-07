@@ -14,7 +14,10 @@ use jni::{
     sys::{jbyteArray, jint, jlong, jstring},
 };
 use pqvault_core::{Category, Entry, Vault};
-use pqvault_format::{KdfParams, VaultKey, open_session};
+use pqvault_format::{
+    BIOMETRIC_MATERIAL_BYTES, KdfParams, MAX_FILE_BYTES, VaultKey, biometric_material,
+    open_biometric_session, open_session,
+};
 use pqvault_pqc::{KemPrivateKey, KemPublicKey, MlDsaSigningKey, MlDsaVerifyingKey};
 use rand::{RngCore, rngs::OsRng};
 use serde::Serialize;
@@ -127,6 +130,31 @@ impl SessionStore {
             return Err(Error::Limit);
         }
         let (vault, key) = open_session(bytes, password).map_err(|_| Error::Crypto)?;
+        self.insert(vault, key)
+    }
+
+    pub fn biometric_enroll(
+        &self,
+        handle: i64,
+        bytes: &[u8],
+        password: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        validate_password(password)?;
+        let session = self.session(handle)?;
+        if bytes.len() > MAX_FILE_BYTES {
+            return Err(Error::Limit);
+        }
+        biometric_material(bytes, password, &session.key).map_err(|_| Error::Crypto)
+    }
+
+    pub fn biometric_unlock(&mut self, bytes: &[u8], material: &[u8]) -> Result<i64, Error> {
+        if material.len() != BIOMETRIC_MATERIAL_BYTES {
+            return Err(Error::InvalidInput);
+        }
+        if bytes.len() > MAX_FILE_BYTES || self.sessions.len() >= MAX_SESSIONS {
+            return Err(Error::Limit);
+        }
+        let (vault, key) = open_biometric_session(bytes, material).map_err(|_| Error::Crypto)?;
         self.insert(vault, key)
     }
 
@@ -289,12 +317,36 @@ fn read_bytes(env: &JNIEnv<'_>, array: &JByteArray<'_>, cap: usize) -> Result<Ve
 }
 
 fn read_password(env: &JNIEnv<'_>, array: &JByteArray<'_>) -> Result<Zeroizing<Vec<u8>>, Error> {
-    let bytes = Zeroizing::new(read_bytes(env, array, MAX_PASSWORD)?);
-    let wiped = vec![0i8; bytes.len()];
-    env.set_byte_array_region(array, 0, &wiped)
+    read_secret(env, array, 1, MAX_PASSWORD)
+}
+
+fn read_secret(
+    env: &JNIEnv<'_>,
+    array: &JByteArray<'_>,
+    min: usize,
+    max: usize,
+) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let len = env
+        .get_array_length(array)
         .map_err(|_| Error::InvalidInput)?;
-    validate_password(&bytes)?;
-    Ok(bytes)
+    // Copy only bounded secrets. Even rejected oversized inputs must be wiped,
+    // and wiping must never allocate scratch proportional to the input length.
+    let bytes = if (min..=max).contains(&(len as usize)) {
+        env.convert_byte_array(array)
+            .map(Zeroizing::new)
+            .map_err(|_| Error::InvalidInput)
+    } else {
+        Err(Error::InvalidInput)
+    };
+    let zeros = [0i8; 1024];
+    let mut offset = 0;
+    while offset < len {
+        let chunk = (len - offset).min(zeros.len() as i32);
+        env.set_byte_array_region(array, offset, &zeros[..chunk as usize])
+            .map_err(|_| Error::InvalidInput)?;
+        offset += chunk;
+    }
+    bytes
 }
 
 fn read_string(
@@ -343,6 +395,44 @@ pub extern "system" fn Java_org_pqvault_app_NativeBridge_unlock(
         let password = read_password(env, &password)?;
         let data = read_bytes(env, &data, MAX_FILE)?;
         with_store(|s| s.unlock(&data, &password))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_biometricEnroll(
+    mut env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    handle: jlong,
+    data: JByteArray<'_>,
+    password: JByteArray<'_>,
+) -> jbyteArray {
+    boundary(&mut env, |env| {
+        let password = read_password(env, &password)?;
+        let data = read_bytes(env, &data, MAX_FILE_BYTES)?;
+        let material = with_store(|s| s.biometric_enroll(handle, &data, &password))?;
+        Ok(env
+            .byte_array_from_slice(&material)
+            .map_err(|_| Error::Internal)?
+            .into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_biometricUnlock(
+    mut env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    data: JByteArray<'_>,
+    material: JByteArray<'_>,
+) -> jlong {
+    boundary(&mut env, |env| {
+        let material = read_secret(
+            env,
+            &material,
+            BIOMETRIC_MATERIAL_BYTES,
+            BIOMETRIC_MATERIAL_BYTES,
+        )?;
+        let data = read_bytes(env, &data, MAX_FILE_BYTES)?;
+        with_store(|s| s.biometric_unlock(&data, &material))
     })
 }
 

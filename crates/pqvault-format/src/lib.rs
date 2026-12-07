@@ -16,6 +16,9 @@ pub const BASE_HEADER_BYTES: usize = 80;
 pub const HEADER_BYTES: usize = 128;
 pub const MAX_VAULT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_FILE_BYTES: usize = HEADER_BYTES + MAX_VAULT_BYTES + 16;
+pub const BIOMETRIC_MATERIAL_BYTES: usize = 96;
+const KEY_CONTEXT_BYTES: usize = 48;
+const BIOMETRIC_PREFIX: &[u8; 16] = b"PQBIOKEY\x01\x00\x01\x00\x01\x00\x01\x00";
 
 #[derive(Debug, Error)]
 pub enum FormatError {
@@ -181,6 +184,61 @@ pub fn open_session(file: &[u8], password: &[u8]) -> Result<(Vault, VaultKey), F
     open_with_keys(file, password).map(|(vault, _, key)| (vault, key))
 }
 
+/// Temporary password-equivalent material, only after authenticating the current
+/// session's key context and completely reopening the file with a fresh master.
+pub fn biometric_material(
+    file: &[u8],
+    password: &[u8],
+    expected_key: &VaultKey,
+) -> Result<Zeroizing<Vec<u8>>, FormatError> {
+    let header = inspect_header(file)?;
+    if header.salt != expected_key.salt || header.params != expected_key.params {
+        return Err(CryptoError::Authentication.into());
+    }
+    // Matching public context alone is insufficient: authenticate the wrapper
+    // under the current session's KEK before doing fresh password derivation.
+    drop(unwrap_dek(file, &header, &expected_key.kek)?);
+    if password.is_empty() || password.len() > 1024 {
+        return Err(CryptoError::InvalidPassword.into());
+    }
+    let (_, key) = open_session(file, password)?;
+    let mut material = Zeroizing::new(vec![0; BIOMETRIC_MATERIAL_BYTES]);
+    material[..16].copy_from_slice(BIOMETRIC_PREFIX);
+    material[16..64].copy_from_slice(&file[..KEY_CONTEXT_BYTES]);
+    material[64..].copy_from_slice(key.kek.as_bytes());
+    Ok(material)
+}
+
+/// Registers no state; returns the model and key only after both existing v1
+/// AEAD layers and bounded model validation succeed.
+pub fn open_biometric_session(
+    file: &[u8],
+    material: &[u8],
+) -> Result<(Vault, VaultKey), FormatError> {
+    if material.len() != BIOMETRIC_MATERIAL_BYTES {
+        return Err(FormatError::Malformed);
+    }
+    if &material[..16] != BIOMETRIC_PREFIX {
+        return Err(FormatError::Unsupported);
+    }
+    let header = inspect_header(file)?;
+    if material[16..64] != file[..KEY_CONTEXT_BYTES] {
+        return Err(CryptoError::Authentication.into());
+    }
+    let mut raw_key = Zeroizing::new([0; 32]);
+    raw_key.copy_from_slice(&material[64..]);
+    let kek = SecretKey::from_bytes(*raw_key);
+    let (vault, _) = open_authenticated(file, &header, &kek)?;
+    Ok((
+        vault,
+        VaultKey {
+            kek,
+            salt: header.salt,
+            params: header.params,
+        },
+    ))
+}
+
 fn open_with_keys(
     file: &[u8],
     password: &[u8],
@@ -188,26 +246,7 @@ fn open_with_keys(
     validate_password(password)?;
     let header = inspect_header(file)?;
     let kek = derive_key(password, &header.salt, header.params)?;
-    let dek_bytes = decrypt(
-        &kek,
-        &header.wrapping_nonce,
-        &file[..BASE_HEADER_BYTES],
-        &file[BASE_HEADER_BYTES..HEADER_BYTES],
-    )?;
-    let dek = SecretKey::from_bytes(
-        dek_bytes
-            .as_slice()
-            .try_into()
-            .map_err(|_| FormatError::Malformed)?,
-    );
-    let plaintext = decrypt(
-        &dek,
-        &header.payload_nonce,
-        &file[..HEADER_BYTES],
-        &file[HEADER_BYTES..],
-    )?;
-    let vault: Vault = serde_json::from_slice(&plaintext).map_err(|_| FormatError::InvalidModel)?;
-    vault.validate().map_err(|_| FormatError::InvalidModel)?;
+    let (vault, dek) = open_authenticated(file, &header, &kek)?;
     Ok((
         vault,
         dek,
@@ -217,6 +256,40 @@ fn open_with_keys(
             params: header.params,
         },
     ))
+}
+
+fn unwrap_dek(file: &[u8], header: &Header, kek: &SecretKey) -> Result<SecretKey, FormatError> {
+    let dek_bytes = decrypt(
+        kek,
+        &header.wrapping_nonce,
+        &file[..BASE_HEADER_BYTES],
+        &file[BASE_HEADER_BYTES..HEADER_BYTES],
+    )?;
+    Ok(SecretKey::from_bytes(
+        dek_bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| FormatError::Malformed)?,
+    ))
+}
+
+// Shared by the original password reader and the biometric material reader.
+// The caller must already have validated the bounded v1 header.
+fn open_authenticated(
+    file: &[u8],
+    header: &Header,
+    kek: &SecretKey,
+) -> Result<(Vault, SecretKey), FormatError> {
+    let dek = unwrap_dek(file, header, kek)?;
+    let plaintext = decrypt(
+        &dek,
+        &header.payload_nonce,
+        &file[..HEADER_BYTES],
+        &file[HEADER_BYTES..],
+    )?;
+    let vault: Vault = serde_json::from_slice(&plaintext).map_err(|_| FormatError::InvalidModel)?;
+    vault.validate().map_err(|_| FormatError::InvalidModel)?;
+    Ok((vault, dek))
 }
 
 /// Returns a new file; the caller must keep a backup and perform an atomic replacement.

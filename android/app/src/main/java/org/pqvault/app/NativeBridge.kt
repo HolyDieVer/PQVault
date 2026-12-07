@@ -4,6 +4,8 @@ object NativeBridge {
     init { System.loadLibrary("pqvault_ffi") }
     external fun create(password: ByteArray): Long
     external fun unlock(data: ByteArray, password: ByteArray): Long
+    external fun biometricEnroll(handle: Long, data: ByteArray, password: ByteArray): ByteArray
+    external fun biometricUnlock(data: ByteArray, material: ByteArray): Long
     external fun snapshot(handle: Long): String
     external fun upsert(handle: Long, entryJson: String)
     external fun remove(handle: Long, entryId: String)
