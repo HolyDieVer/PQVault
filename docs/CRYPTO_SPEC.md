@@ -74,7 +74,9 @@ An authentic old file can still be replayed: monotonic rollback detection is abs
 `open_session` возвращает модель и непрозрачный `VaultKey` только после полной
 аутентификации заголовка, тела и проверки модели. `VaultKey` хранит KEK32
 (SecretKey/Zeroizing), исходную salt16 и исходные допустимые KDF-параметры.
-Пароль не сохраняется в Session, KEK не сериализуется/не клонируется/не логируется.
+Пароль не сохраняется в Session; VaultKey не клонируется/не сериализуется/не логируется.
+Узкий opt-in biometric API выдаёт временный binary KEK только после fresh master
+и проверки контекста текущей сессии; на диске он хранится лишь зашифрованным.
 При создании KEK выводится один раз из пароля и новой соли; значения по умолчанию
 не меняются. При открытии сохраняются параметры старого файла, без автоматической
 смены KDF или перезаписи исходника.
@@ -156,3 +158,25 @@ Unsupported until a reviewed implementation and final standard are selected;
 no experimental construction protects user data here.
 
 Личные PQC-архивы одного владельца: [предложенная спецификация](PERSONAL_PQC_BACKUP_SPEC.md), пока без реализации.
+
+## Local biometric slot — 2026-12-07
+
+The portable v1 bytes, password KDF and both AEAD layers remain unchanged.
+biometricEnroll(J[B[B)[B validates the current KEK/file wrapper and freshly
+password-authenticates the complete file/model before returning 96 temporary
+bytes. biometricUnlock([B[B)J validates that record/context and both complete
+file AEAD layers/model before creating a session. All secret JNI inputs are
+bounded and wiped, including rejected oversized arrays; native copies zeroize.
+This is a narrow opt-in capability, not general JSON key export.
+
+The fixed material/slot offsets, identifiers, 92-byte header AAD, exact size
+bounds, nonce/key generation and atomic/cancellable storage are specified in
+[the design](superpowers/specs/2026-12-07-biometric-unlock-design.md). The 48-byte
+v1 salt/KDF/algorithm context remains stable during ordinary saves with fresh
+DEKs; password/key-context changes require fresh master and enrollment.
+Keystore creates a new AES256-GCM key for strong biometric authentication on
+API30+, timeout0 per operation, enrollment invalidation enabled. KeyInfo represents
+per-use timeout as -1. CryptoObject/doFinal is mandatory; phone PIN is not a fallback.
+Local slots are device-bound and excluded from portable backups and device transfer.
+No new cipher/KDF/dependency or fallback is introduced; real device behavior still
+needs [manual acceptance](BIOMETRIC_DEVICE_CHECKS.md).

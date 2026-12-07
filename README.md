@@ -32,8 +32,9 @@ The app supports:
 - A native password generator and encrypted backup/export/recovery.
 
 The application UI is Ukrainian. There are no accounts, mandatory network
-connections, cloud service, or biometric unlock. The app has no INTERNET
-permission. A SAF provider chosen by the user may itself store documents remotely.
+connections or cloud service. The development source adds optional biometric
+unlock on Android 30+; actual Keystore/device acceptance remains unconfirmed.
+The app has no INTERNET permission. A SAF provider chosen by the user may itself store documents remotely.
 
 ## Local protection and session keys
 
@@ -51,8 +52,14 @@ an old vault does not automatically rewrite or migrate it.
 The KEK remains a sensitive, password-equivalent secret for its context.
 Removing the stored password does not protect unlocked memory from a compromised
 OS/root. Buffer erasure is best-effort; platform Strings, IME and temporary copies
-may remain. The unused auxiliary Keystore provisioning has been removed;
-device-bound biometric unlock is a separate feature.
+may remain. The unused auxiliary Keystore provisioning has been removed.
+The separate biometric path uses a local encrypted KEK slot with a new
+strong-biometric-only, per-use Keystore key. Fresh master-password verification
+is required for each enrollment or reconfiguration; adding biometrics invalidates
+the old key. The slot is excluded from portable exports and Android backup.
+See the [biometric design](docs/superpowers/specs/2026-12-07-biometric-unlock-design.md)
+and [manual device checks](docs/BIOMETRIC_DEVICE_CHECKS.md). This policy still
+needs real-device confirmation.
 
 ## Backups and losing a phone
 
@@ -122,9 +129,10 @@ See the [0.6.3 release report](docs/APK_0.6.3_VERIFICATION.md).
 
 The [local SonarQube review](docs/LOCAL_SONAR_REVIEW.md) records code fixes,
 explicitly reviewed findings and the tested limits without cloud analysis.
-The earlier [cloud workflow](docs/SONARQUBE.md) is not configured and was not used
-for this release. Coverage reports are not imported; a passing gate is not a
-security audit.
+The [cloud workflow](docs/SONARQUBE.md) is configured; the recorded main analysis
+still refers to the earlier revision. These biometric/Sonar fixes need a fresh
+analysis of the published corrected commit. Coverage reports are not imported;
+a passing gate is not a security audit. See [current verification](docs/BIOMETRIC_VERIFICATION.md).
 
 | Directory | Purpose |
 |---|---|
@@ -166,8 +174,10 @@ Some detailed specifications remain in Russian or English.
 
 There is no protection against replaying an older authentic vault. Provider
 failures, process suspension, malicious keyboards/accessibility services and
-OS/root compromise remain important limits. Autofill, biometric unlock,
-synchronization, hybrid KEM and SLH-DSA are not implemented.
+OS/root compromise remain important limits. Autofill, synchronization, hybrid
+KEM and SLH-DSA are not implemented. Biometric enrollment/invalidation and
+optimized APK runtime need device validation; source/build checks are documented
+in [the biometric verification report](docs/BIOMETRIC_VERIFICATION.md).
 
 License: [MIT](LICENSE). Icon/brand notices are documented separately.
 Original bootstrap requirements: [PQVault_Android_PQC_Bootstrap.md](PQVault_Android_PQC_Bootstrap.md).

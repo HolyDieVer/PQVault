@@ -95,9 +95,14 @@ On ARM add `-Pandroid.aapt2FromMavenOverride=/absolute/project/path/scripts/aapt
 Check background/rotation during typing/unlocking/saving/revealing, repeated
 show/hide, wrong passwords, deletion, light/dark, landscape, large text and
 accessibility. Memory erasure, Keystore backing and screenshot/IME behavior need
-device validation. The unused auxiliary Keystore provisioning has been removed.
-Device-bound biometric unlock is a separate feature; the portable vault still
-opens with its master password.
+device validation. The unused auxiliary provisioning has been removed. Optional
+API30+ biometric access uses platform APIs without new dependencies; API26–29
+remain password-only. Local encrypted slots live under noBackupFilesDir and
+never enter .pqv backup/export. Master verification is required for enrollment
+and reconfiguration. Biometric instrumentation compilation does not execute
+Keystore or new-fingerprint invalidation. The user performs the
+[manual device checks](BIOMETRIC_DEVICE_CHECKS.md); automatic build evidence is
+in [BIOMETRIC_VERIFICATION.md](BIOMETRIC_VERIFICATION.md).
 Native `.pqv` Create/Open and encrypted recovery-copy export use the Android
 document picker. Existing private vaults have a legacy open action. Deleting
 app data loses private/recovery copies; external documents remain in their selected

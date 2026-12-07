@@ -54,9 +54,20 @@ reporter or network permission is configured. Screenshot capture and platform
 backup are disabled. Runtime checks remain necessary; these settings do not
 protect a compromised OS or keyboard.
 
-The unused auxiliary Keystore provisioning has been removed. Portable vault
-opening remains password-based; device-bound biometric unlock and Autofill
-are separate future features.
+The unused auxiliary Keystore provisioning has been removed. The development
+source has a separate optional API30+ biometric path: native biometricEnroll
+requires the current session/file key context plus a fresh master password,
+then releases a temporary fixed binary KEK record. A local no-backup slot
+wraps it with an auth-bound strong-biometric-only Keystore key. BiometricPrompt
+uses the initialized Cipher in a CryptoObject; real decrypt and complete native
+AEAD/model validation are required before a handle/candidate is accepted.
+Slot codec/storage, Keystore operations, prompt adaptation and request/secret
+ownership are separate components. Epoch/source/foreground checks cancel stale
+work; busy biometric operations lock immediately on background. Stable-session
+auto-lock grace is unchanged. Missing/invalidated keys never regenerate access
+automatically; the master path and portable v1 remain available. Autofill is future.
+See the [biometric design](superpowers/specs/2026-12-07-biometric-unlock-design.md)
+and [device checks](BIOMETRIC_DEVICE_CHECKS.md); actual device policy is unconfirmed.
 
 Локальные копии/восстановление используют существующий `.pqv` и SAF.
 Кандидат файла аутентифицируется до смены текущего выбора; fixed ciphertext

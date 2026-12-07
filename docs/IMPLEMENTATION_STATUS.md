@@ -1,3 +1,21 @@
+# Біометричний development source — 2026-12-07
+
+Додано вузькі native KEK enrollment/reopen API з fresh master/context/AEAD/model
+перевірками, окремий Android encrypted-slot/Keystore/prompt/lifecycle шлях та
+явний opt-in. Portable .pqv v1 і master open збережено. API26–29 password-only;
+API30+ просить strong-biometric-only per-use key із enrollment invalidation.
+Sonar/UI джерела трьох зауважень прибрано без втрати legacy icon metadata;
+ISC notice збережено в APK через targeted resource keep.
+
+Фактичні автоматичні перевірки та APK: [BIOMETRIC_VERIFICATION.md](BIOMETRIC_VERIFICATION.md).
+**Device enrollment/invalidation, runtime APK і свіжий Cloud аналіз виправленого
+commit не підтверджені**; користувач перевіряє телефон сам за
+[сценаріями](BIOMETRIC_DEVICE_CHECKS.md). Це unaudited prototype, synthetic data only.
+
+Нижче збережено історичні звіти попередніх версій.
+
+---
+
 # Оновлення Android 0.2.0 — вибір файлу бази
 
 Реалізовано стартові «Створити базу» / «Відкрити файл» та системний Android

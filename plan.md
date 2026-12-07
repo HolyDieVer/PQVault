@@ -84,3 +84,5 @@ authenticated metadata, bounded parsers та wipe/lease/R8/ABI contracts.
 Онови документацію й повідом фактичні результати перевірок.
 Якщо device tests недоступні, явно познач їх непідтвердженими.
 Не називай compilation instrumentation виконанням на пристрої.
+
+Виконання локального коду/перевірок: див. docs/BIOMETRIC_VERIFICATION.md. Device tests і fresh Cloud analysis залишаються непідтвердженими; початковий стан цього prompt вище — історичний.

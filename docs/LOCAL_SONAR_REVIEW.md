@@ -100,3 +100,13 @@ license dialog and Valve attribution have been removed from Settings. No
 These code changes do not by themselves prove that Cloud issues are closed.
 A fresh analysis of the resulting commit and its issue status/revision must be
 reported separately; no new Cloud analysis or device test is claimed here.
+
+
+## 2026-12-07 — biometric source and final local checks
+
+The unused key and two VectorPath sources are removed; current lint has no
+VectorPath findings. Biometric generation uses explicit strong/per-use/enrollment
+invalidation policy. Local build/R8/ABI checks passed; real device policy remains
+unconfirmed. Public Cloud API still reports the earlier f6afd74 revision and
+the same3OPEN issues; no corrected-revision closure is claimed or manually set.
+See [BIOMETRIC_VERIFICATION.md](BIOMETRIC_VERIFICATION.md).

@@ -1,3 +1,8 @@
+> Development source 2026-12-07 добавляет отдельный биометрический путь API30+
+> с новой проверкой master для настройки. Политика Keystore на устройстве ещё
+> не подтверждена: [проверки](docs/BIOMETRIC_VERIFICATION.md),
+> [ручные сценарии](docs/BIOMETRIC_DEVICE_CHECKS.md). Ниже исторический обзор.
+
 # PQVault
 
 > Current release: **0.6.3-prototype**. For updated universal/per-ABI APK downloads,

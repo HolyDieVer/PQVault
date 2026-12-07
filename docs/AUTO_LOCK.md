@@ -17,7 +17,8 @@ Activity destruction/ViewModel clearing and file/save errors still close at once
 The timeout uses Android elapsedRealtime, including sleep. A main-thread timer
 attempts lock at the deadline; foreground return checks expiry synchronously
 before composing an unlocked screen. Process suspension can delay physical
-cleanup until execution resumes. Cold starts always require the password.
+cleanup until execution resumes. Cold starts require an authorized unlock:
+the master password, or a completed local biometric slot on supported devices.
 Manual lock/foreground return invalidate old timers; repeated background events
 cannot extend the same deadline. Activity owner tokens prevent an older Activity
 from locking a newer active Activity during recreation.
@@ -48,3 +49,19 @@ Final APK, signer/hash and executed versus compiled tests: [APK_0.5.0_VERIFICATI
 provider write может закончиться после lock, но callback не открывает UI и не
 сменяет текущую базу. Отмена сохраняет encrypted recovery. Backup/restore
 Android-тесты компилируются; JVM-тесты гонок native/provider выполняются отдельно.
+
+## Pending biometric operations — 2026-12-07
+
+Enrollment/unlock provider reads, prompt and native callbacks are busy work:
+background/manual lock/destruction cancel them immediately and wipe temporary
+password/KEK material. Lease/request generation and source identity reject delayed
+results; stale native handles close. Enrollment requires fresh master verification
+and cannot publish a slot after cancellation. Normal stable-session grace remains
+30seconds by default,0–300 configurable. The encrypted no-backup biometric slot
+is separate from grace; process death never preserves pending plaintext/prompt state.
+See [design](superpowers/specs/2026-12-07-biometric-unlock-design.md).
+
+Biometric capability is cached and refreshed on IO, not queried through Binder
+while publishing locked UI. Local cancellation and UI/lease clearing precede
+asynchronous platform cleanup; already-running crypto may finish before its
+internal temporary copies can be released.

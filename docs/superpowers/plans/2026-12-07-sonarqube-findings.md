@@ -295,3 +295,11 @@ Android зберігає й перевіряє біометричні шабло
 **Джерело вимог Android:** [KeyGenParameterSpec.Builder — enrollment invalidation та user authentication](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder#setInvalidatedByBiometricEnrollment(boolean)).
 
 Готове завдання для продовження без історії чату: [2026-12-07-new-chat-handoff.md](2026-12-07-new-chat-handoff.md).
+
+
+## Запис виконання 2026-12-07
+
+Локальні Sonar/UI code changes та біометричний native/Android шлях внесено;
+фактичні перевірки й артефакт — [BIOMETRIC_VERIFICATION.md](../../BIOMETRIC_VERIFICATION.md).
+Device enrollment/runtime і свіжий Cloud analysis виправленого commit
+залишаються непідтвердженими; початковий стан вище — історична передача до реалізації.

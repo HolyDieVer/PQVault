@@ -38,7 +38,7 @@ fixtures only. There is no telemetry SDK or compulsory cloud service.
 Before release: independent audit; Android device tests for lifecycle/races,
 memory/IME/accessibility behavior; bounded KDBX decompression; full vector suites
 and fuzzing; backup/rollback strategy; sender identity provisioning/revocation;
-device-key/biometric design; migration verification and dependency security review.
+biometric Keystore/device-policy review; migration verification and dependency security review.
 
 Android0.5.0: a stable unlocked native session and its metadata remain in process
 memory for the user-selected background grace period (default30 seconds,0–300).
@@ -72,3 +72,37 @@ SAF может частично записать target; уже начатый w
 
 Личные PQC-архивы пока только спецификация; локальный `.pqv` не содержит ML-KEM.
 Аудит и реальные Android instrumentation/release runtime проверки остаются нужны.
+
+## Optional biometric source implementation — 2026-12-07
+
+The local 204-byte encrypted slot contains a password-equivalent KEK record,
+not a fingerprint/template/hash. API30+ creation requests strong-biometric-only,
+per-use authentication and enrollment invalidation in Android Keystore. Both
+slot encryption and decryption use CryptoObject/auth-bound AES-GCM operations.
+A successful callback alone cannot release a session. Existing unconstrained
+aliases are rejected by KeyInfo policy checks; the old auxiliary alias is unused.
+
+Fresh master verification for the particular current vault precedes every new
+key/slot enrollment. Invalidation, missing keys, corruption, cancel or stale
+results never trigger automatic reconfiguration. The portable .pqv remains
+password-openable without the original phone; local slots are outside backup/export.
+Normal saves preserve salt/KDF/KEK, so a slot survives DEK rotation. Same-context
+authentic copies and older authentic files remain replayable: v1 has no stable
+UUID or monotonic rollback prevention.
+
+New biometrics are intended to invalidate the old key for a locked vault.
+**Actual enrollment invalidation and optimized APK runtime are unconfirmed**
+until the user runs real-device checks. Android permits all eligible previously
+enrolled strong biometrics, not a selected finger. A trusted APK/signature and
+Android integrity are required; modified APKs can steal master/material during
+legitimate use. OS/root compromise, an already opened session and physical erasure
+of all JVM/IME/compiler copies remain outside this mitigation. Background grace
+for an established session is unchanged; pending biometric work locks immediately.
+See [design](superpowers/specs/2026-12-07-biometric-unlock-design.md),
+[device checks](BIOMETRIC_DEVICE_CHECKS.md) and [evidence](BIOMETRIC_VERIFICATION.md).
+
+Cancellation clears local request/input/lease state without waiting for Keystore
+or prompt Binder calls. Detached alias deletion and physical prompt cancellation
+are asynchronous cleanup attempts. Already-running native/JCA operations and
+platform copies finish/clean up on their own exits; local lock does not prove
+immediate physical erasure of all internal copies.

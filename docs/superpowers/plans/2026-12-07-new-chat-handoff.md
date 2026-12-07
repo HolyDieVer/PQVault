@@ -118,3 +118,11 @@ Device instrumentation із `android/` на явно доступному тес
 ## Очікуваний результат нового чату
 
 Завершені code changes, оновлена документація й звіт українською: що реалізовано; які Rust/JVM/build/R8/Sonar/device checks фактично виконані; що лишилося непідтвердженим. Не оголошувати device-bound біометрію реалізованою/захищеною лише через UI prompt або green build. Не використовувати реальні секрети для перевірок.
+
+
+## Запис виконання 2026-12-07
+
+Локальні Sonar/UI code changes та біометричний native/Android шлях внесено;
+фактичні перевірки й артефакт — [BIOMETRIC_VERIFICATION.md](../../BIOMETRIC_VERIFICATION.md).
+Device enrollment/runtime і свіжий Cloud analysis виправленого commit
+залишаються непідтвердженими; початковий стан вище — історична передача до реалізації.
