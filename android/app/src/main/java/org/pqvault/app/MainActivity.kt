@@ -320,7 +320,6 @@ internal fun EditScreen(entry: EntryView?, state: VaultUiState, vault: VaultView
 
 @Composable
 private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel, onBackup: () -> Unit) {
-    var licensesOpen by remember { mutableStateOf(false) }
     var timeout by remember(state.autoLockSeconds) { mutableStateOf(state.autoLockSeconds.toString()) }
     val seconds = AutoLockSettings.parseSeconds(timeout)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -351,10 +350,5 @@ private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel, onBackup:
         Text("Оберіть місце самостійно. Копія лише на цьому телефоні не захищає від його втрати. Збережіть незалежну копію .pqv та майстер-пароль; вони потрібні на іншому сумісному пристрої. Копію можна відкрити через «Відкрити файл» на стартовому екрані. Забутий майстер-пароль відновити неможливо.")
         Text(PROTOTYPE_NOTICE, color = MaterialTheme.colorScheme.error)
         OutlinedButton(onClick = { vault.lock() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Заблокувати базу") }
-        HorizontalDivider()
-        TextButton(onClick = { licensesOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Ліцензії значків") }
-        Text("©2026 Valve Corporation. Steam® і логотип Steam — торговельні марки Valve Corporation у США та інших країнах.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (licensesOpen) IconLicensesDialog { licensesOpen = false }
 }

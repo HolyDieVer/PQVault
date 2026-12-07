@@ -17,6 +17,7 @@ class GroupIconsJniTest {
             reopened = NativeBridge.unlock(encrypted, password.copyOf())
             val snapshot = NativeBridge.snapshot(reopened)
             assertTrue(snapshot.contains("\"icon_id\":\"steam\""))
+            assertEquals("key", VaultIconIds.resolve("steam"))
             assertTrue(snapshot.contains("\"category\":\"$group\""))
             assertFalse(snapshot.contains("test-only"))
         } finally {

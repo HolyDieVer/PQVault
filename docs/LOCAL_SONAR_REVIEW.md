@@ -86,3 +86,17 @@ now fixed by code. The **Quality Gate fails solely on `new_coverage=0`** because
 no coverage report is imported. The earlier green first-baseline gate above
 does not describe this release. No gate requirements or coverage exclusions were
 changed to hide the failure. Final evidence: `.artifacts/sonar/report-release-0.6.2.json`.
+
+## 2026-12-07: cloud findings source removal
+
+The historical local review above is retained. The later Cloud analysis of
+`f6afd748f8d57753523ae6cf944c942760968985` reported one `kotlin:S6288` finding
+on the unused auxiliary DeviceKey and two `VectorPath` findings on Discord/Steam.
+The source changes remove that provisioning/class and both brand assets, while
+retaining legacy icon metadata and the full Lucide ISC notice in the APK. The
+license dialog and Valve attribution have been removed from Settings. No
+`NOSONAR`, baseline or broad exclusion was introduced.
+
+These code changes do not by themselves prove that Cloud issues are closed.
+A fresh analysis of the resulting commit and its issue status/revision must be
+reported separately; no new Cloud analysis or device test is claimed here.

@@ -11,7 +11,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -25,20 +24,14 @@ private fun iconResource(id: String) = when (id) {
     "mail" -> R.drawable.pq_icon_mail
     "bank" -> R.drawable.pq_icon_bank
     "gamepad" -> R.drawable.pq_icon_gamepad
-    "discord" -> R.drawable.pq_icon_discord
-    "steam" -> R.drawable.pq_icon_steam
     else -> R.drawable.pq_icon_key
 }
 
 @Composable
 internal fun VaultIcon(id: String?, group: Boolean = false, description: String? = null) {
     val resolved = VaultIconIds.resolve(id, group)
-    val surface = MaterialTheme.colorScheme.surface
-    val dark = (surface.red * 0.299f + surface.green * 0.587f + surface.blue * 0.114f) < 0.5f
-    Crossfade(resolved, modifier = Modifier.size(24.dp), animationSpec = tween(160), label = "vault icon") { id ->
-        val brand = id == "discord" || id == "steam"
-        Icon(painterResource(iconResource(id)), description, Modifier.fillMaxSize(),
-            tint = if (brand) (if (dark) Color.White else Color.Black) else LocalContentColor.current)
+    Crossfade(resolved, modifier = Modifier.size(24.dp), animationSpec = tween(160), label = "vault icon") { icon ->
+        Icon(painterResource(iconResource(icon)), description, Modifier.fillMaxSize(), tint = LocalContentColor.current)
     }
 }
 

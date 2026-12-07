@@ -24,8 +24,7 @@ fun entriesFor(entries: List<EntryView>, filter: EntryFilter, query: String): Li
 object VaultIconIds {
     val labels = linkedMapOf(
         "key" to "Ключ", "lock" to "Замок", "folder" to "Папка", "file" to "Файл",
-        "browser" to "Браузер", "mail" to "Пошта", "bank" to "Банк",
-        "gamepad" to "Ігри", "discord" to "Discord", "steam" to "Steam®",
+        "browser" to "Браузер", "mail" to "Пошта", "bank" to "Банк", "gamepad" to "Ігри",
     )
     fun resolve(id: String?, group: Boolean = false): String =
         id?.takeIf { it in labels } ?: if (group) "folder" else "key"

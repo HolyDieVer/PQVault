@@ -325,8 +325,10 @@ def main():
     result["native_abis"] = sorted(set(args.abis))
     result["native_16k_alignment"] = True
     resources=subprocess.run(["bash",str(ROOT/"scripts/aapt2"),"dump","resources",str(args.apk.resolve())],check=True,capture_output=True,text=True).stdout
-    for name in ["key","lock","folder","file","browser","mail","bank","gamepad","discord","steam"]:
+    for name in ["key","lock","folder","file","browser","mail","bank","gamepad"]:
         require("drawable/pq_icon_"+name in resources,"Selectable icon resource missing: "+name)
+    for name in ["discord","steam"]:
+        require("drawable/pq_icon_"+name not in resources,"Removed brand icon resource present: "+name)
     result["offline_notices_and_icons"]=True
     print(json.dumps(result,sort_keys=True))
 

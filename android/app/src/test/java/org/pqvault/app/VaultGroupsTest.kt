@@ -21,8 +21,13 @@ class VaultGroupsTest {
         assertEquals("folder", VaultIconIds.resolve(null, group = true))
         assertEquals("key", VaultIconIds.resolve("future-icon", group = false))
         assertEquals("folder", VaultIconIds.resolve("future-icon", group = true))
-        for (id in listOf("key", "lock", "folder", "file", "browser", "mail", "bank", "gamepad", "discord", "steam")) {
+        for (id in listOf("key", "lock", "folder", "file", "browser", "mail", "bank", "gamepad")) {
             assertEquals(id, VaultIconIds.resolve(id, group = false))
+        }
+        for (id in listOf("discord", "steam")) {
+            assertFalse(VaultIconIds.labels.containsKey(id))
+            assertEquals("key", VaultIconIds.resolve(id, group = false))
+            assertEquals("folder", VaultIconIds.resolve(id, group = true))
         }
     }
 }

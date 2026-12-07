@@ -29,7 +29,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-## Account identity icons: Discord and Steam®
+## Historical account identity icons: Discord and Steam® (removed)
 
 Simple Icons, commit `9a08d3fb5d045bbc204d01c17c866d2c64377610`.
 Source: https://github.com/simple-icons/simple-icons/tree/9a08d3fb5d045bbc204d01c17c866d2c64377610/icons
@@ -55,10 +55,15 @@ trademarks and/or registered trademarks of Valve Corporation in the U.S. and/or
 other countries. PQVault is not affiliated with, sponsored by or endorsed by
 Discord Inc. or Valve Corporation.
 
-The complete notices are also bundled in `res/raw/pq_icon_licenses.txt` for
-redistribution with the APK and available through the Settings license dialog.
+Removed 2026-12-07: these two assets and picker items are no longer shipped.
+The provenance below is historical. Legacy `discord`/`steam` metadata remains
+valid and renders as the standard `key`/`folder` defaults without a database
+rewrite. The Settings license dialog and Valve text were removed. The full
+Lucide ISC notice and retained source hashes remain bundled in
+`res/raw/pq_icon_licenses.txt`; a targeted resource-shrinker keep rule preserves
+the notice inside optimized APKs. No PNG replacement was created.
 
-## Source hashes
+## Source hashes (brand rows are historical)
 
 The SHA-256 hashes below are for the exact upstream SVG bytes; resource XML
 comments repeat the URL and source hash. Conversion changes the representation,
@@ -87,7 +92,7 @@ not icon shape.
 | pq_icon_discord | [discord.svg](https://raw.githubusercontent.com/simple-icons/simple-icons/9a08d3fb5d045bbc204d01c17c866d2c64377610/icons/discord.svg) | `1d364b72c9eaf1fe37d17ca88cd8fb541308dc0f3b09e2ab3b824f380b3493d5` |
 | pq_icon_steam | [steam.svg](https://raw.githubusercontent.com/simple-icons/simple-icons/9a08d3fb5d045bbc204d01c17c866d2c64377610/icons/steam.svg) | `5eef8f31106b81956ed908490bcf8c73abe476aa58bb9041acdf70b0d42ebcae` |
 
-## Complete CC0 1.0 Universal text
+## Historical complete CC0 1.0 Universal text
 
 # CC0 1.0 Universal
 

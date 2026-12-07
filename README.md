@@ -51,7 +51,8 @@ an old vault does not automatically rewrite or migrate it.
 The KEK remains a sensitive, password-equivalent secret for its context.
 Removing the stored password does not protect unlocked memory from a compromised
 OS/root. Buffer erasure is best-effort; platform Strings, IME and temporary copies
-may remain. An auxiliary Android Keystore key does not enable vault biometric unlock.
+may remain. The unused auxiliary Keystore provisioning has been removed;
+device-bound biometric unlock is a separate feature.
 
 ## Backups and losing a phone
 

@@ -54,9 +54,9 @@ reporter or network permission is configured. Screenshot capture and platform
 backup are disabled. Runtime checks remain necessary; these settings do not
 protect a compromised OS or keyboard.
 
-DeviceKey provisions a reserved auxiliary AES-256 key in Android Keystore. It
-does not wrap the vault or store a password in this bootstrap. Device-bound
-unlock/biometrics and Autofill are future interfaces, not delivered features.
+The unused auxiliary Keystore provisioning has been removed. Portable vault
+opening remains password-based; device-bound biometric unlock and Autofill
+are separate future features.
 
 Локальные копии/восстановление используют существующий `.pqv` и SAF.
 Кандидат файла аутентифицируется до смены текущего выбора; fixed ciphertext

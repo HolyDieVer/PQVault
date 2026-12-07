@@ -314,9 +314,6 @@ class VaultViewModel @JvmOverloads constructor(
             discardNative(opened); onOpened(0L); return null
         }
         if (creating) persist(opened, source, epoch, create = true)
-        // Auxiliary key is reserved for later opt-in device-bound protection.
-        // Failure does not block portable master-password recovery.
-        runCatching { DeviceKey.provision() }
         return readSnapshot(opened, state.value.copy(screen = Screen.Entries, hasVault = true, busy = false))
     }
 
