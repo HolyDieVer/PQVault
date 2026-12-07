@@ -171,7 +171,7 @@ This is a narrow opt-in capability, not general JSON key export.
 
 The fixed material/slot offsets, identifiers, 92-byte header AAD, exact size
 bounds, nonce/key generation and atomic/cancellable storage are specified in
-[the design](superpowers/specs/2026-12-07-biometric-unlock-design.md). The 48-byte
+[the biometric format](BIOMETRIC_FORMAT.md). The 48-byte
 v1 salt/KDF/algorithm context remains stable during ordinary saves with fresh
 DEKs; password/key-context changes require fresh master and enrollment.
 Keystore creates a new AES256-GCM key for strong biometric authentication on

@@ -59,7 +59,7 @@ results; stale native handles close. Enrollment requires fresh master verificati
 and cannot publish a slot after cancellation. Normal stable-session grace remains
 30seconds by default,0–300 configurable. The encrypted no-backup biometric slot
 is separate from grace; process death never preserves pending plaintext/prompt state.
-See [design](superpowers/specs/2026-12-07-biometric-unlock-design.md).
+See [biometric format](BIOMETRIC_FORMAT.md).
 
 Biometric capability is cached and refreshed on IO, not queried through Binder
 while publishing locked UI. Local cancellation and UI/lease clearing precede

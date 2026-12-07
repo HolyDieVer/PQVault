@@ -162,4 +162,3 @@ signer; приватні ключі підпису та локальні баз�
 не реалізовані.
 
 Ліцензія: [MIT](LICENSE). Повідомлення щодо значків/брендів описані окремо.
-Початкові вимоги: [PQVault_Android_PQC_Bootstrap.md](PQVault_Android_PQC_Bootstrap.md).

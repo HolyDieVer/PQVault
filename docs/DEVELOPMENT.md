@@ -115,7 +115,6 @@ After source changes run `codegraph sync`, then `codegraph status`.
 Use `codegraph explore "SessionStore seal receive_dek"` before locating/editing
 code. `.codegraph/.gitignore` is versioned; its generated database/logs remain
 local. On a fresh clone the user can build the index with `codegraph init --yes .`.
-See project AGENTS.md.
 
 Android0.5.1 adds 26 publisher-verified lint build-tool artifacts for the first
 release lint run. Existing app dependency versions/lockfile are unchanged.

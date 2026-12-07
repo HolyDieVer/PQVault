@@ -57,7 +57,7 @@ The separate biometric path uses a local encrypted KEK slot with a new
 strong-biometric-only, per-use Keystore key. Fresh master-password verification
 is required for each enrollment or reconfiguration; adding biometrics invalidates
 the old key. The slot is excluded from portable exports and Android backup.
-See the [biometric design](docs/superpowers/specs/2026-12-07-biometric-unlock-design.md)
+See the [biometric format](docs/BIOMETRIC_FORMAT.md)
 and [manual device checks](docs/BIOMETRIC_DEVICE_CHECKS.md). This policy still
 needs real-device confirmation.
 
@@ -180,4 +180,3 @@ optimized APK runtime need device validation; source/build checks are documented
 in [the biometric verification report](docs/BIOMETRIC_VERIFICATION.md).
 
 License: [MIT](LICENSE). Icon/brand notices are documented separately.
-Original bootstrap requirements: [PQVault_Android_PQC_Bootstrap.md](PQVault_Android_PQC_Bootstrap.md).

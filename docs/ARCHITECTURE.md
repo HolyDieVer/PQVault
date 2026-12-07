@@ -1,7 +1,6 @@
 # Architecture
 
 PQVault is an offline Android-first prototype with a UI-independent Rust core.
-The original requirements are preserved in PQVault_Android_PQC_Bootstrap.md.
 
 ```text
 Compose screens → VaultViewModel → NativeBridge JNI → SessionStore
@@ -66,7 +65,7 @@ ownership are separate components. Epoch/source/foreground checks cancel stale
 work; busy biometric operations lock immediately on background. Stable-session
 auto-lock grace is unchanged. Missing/invalidated keys never regenerate access
 automatically; the master path and portable v1 remain available. Autofill is future.
-See the [biometric design](superpowers/specs/2026-12-07-biometric-unlock-design.md)
+See the [biometric format](BIOMETRIC_FORMAT.md)
 and [device checks](BIOMETRIC_DEVICE_CHECKS.md); actual device policy is unconfirmed.
 
 Локальные копии/восстановление используют существующий `.pqv` и SAF.

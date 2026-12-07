@@ -1,4 +1,9 @@
 /target/
+# Local agent prompts and working plans
+/AGENTS.md
+/PQVault_Android_PQC_Bootstrap.md
+/plan.md
+/docs/superpowers/
 /.superpowers/
 /.codegraph/*.db*
 /.codegraph/*.lock

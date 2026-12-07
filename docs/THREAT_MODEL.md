@@ -99,7 +99,7 @@ Android integrity are required; modified APKs can steal master/material during
 legitimate use. OS/root compromise, an already opened session and physical erasure
 of all JVM/IME/compiler copies remain outside this mitigation. Background grace
 for an established session is unchanged; pending biometric work locks immediately.
-See [design](superpowers/specs/2026-12-07-biometric-unlock-design.md),
+See [biometric format](BIOMETRIC_FORMAT.md),
 [device checks](BIOMETRIC_DEVICE_CHECKS.md) and [evidence](BIOMETRIC_VERIFICATION.md).
 
 Cancellation clears local request/input/lease state without waiting for Keystore

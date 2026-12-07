@@ -1,14 +1,14 @@
-# Біометричне відкриття PQVault — дизайн 2026-12-07
+# Біометричний формат і локальний доступ
 
-Статус: конкретизація погодженого plan.md перед реалізацією. Не підтверджує device security; synthetic data only, unaudited prototype.
-
-## Рішення та альтернативи
+Технічна документація реалізованого формату, Keystore policy та lifecycle.
+Unaudited prototype; лише synthetic data. Реальна робота на пристрої потребує
+[ручної перевірки](BIOMETRIC_DEVICE_CHECKS.md).
 
 Використовуємо локальний зашифрований KEK-slot і native platform BiometricPrompt на API 30+. Кеш DEK не переживає save із ротацією DEK; digest усього файла потребував би небезпечного автоматичного оновлення shortcut. Вбудований slot змінював би portable v1. API 26–29 залишаються password-only: minSdk 26 збережено, нових залежностей немає.
 
 ## Native контракт
 
-Два нових JNI методи:
+JNI методи:
 
 - `biometricEnroll(handle: Long, data: ByteArray, password: ByteArray): ByteArray` (`(J[B[B)[B`). Потребує чинної сесії, файла з тим самим key context та свіжого правильного master. Спершу перевіряє контекст і автентифікує wrapper під KEK чинної сесії; потім повністю відкриває файл через переданий master (Argon2id, обидва AEAD, model validation). Повертає тільки тимчасовий фіксований binary material. Не експортує ключ із handle без master, не вставляє сесію, не змінює БД/модель.
 - `biometricUnlock(data: ByteArray, material: ByteArray): Long` (`([B[B)J`). Перевіряє exact material layout/context та весь existing bounded v1 header, wrapper AEAD, body AEAD і модель. Лише після цього реєструє сесію з KEK/salt/KDF. Парольний unlock і v1 не змінюються.
@@ -69,7 +69,7 @@ enrollment invalidation true та відсутність on-body подовже�
 приймає0/-1 як per-use та відхиляє всі позитивні timed windows й інші від'ємні
 значення. Немає weak/device-credential/phone-PIN fallback; сильна біометрія має бути
 доступною через canAuthenticate(BIOMETRIC_STRONG). Перевірка policy не замінює
-Keystore auth-bound operation. [Докази й регресія](../../BIOMETRIC_BUGFIX_VERIFICATION.md).
+Keystore auth-bound operation. [Докази й регресія](BIOMETRIC_BUGFIX_VERIFICATION.md).
 
 Enrollment ENCRYPT і unlock DECRYPT виконуються через `BiometricPrompt.CryptoObject` з тим самим initialized Cipher, `setAllowedAuthenticators(BIOMETRIC_STRONG)` і кнопкою cancel. Success приймається лише з ненульовим CryptoObject, що містить саме початковий initialized Cipher та актуальним request. Потім справжній `cipher.doFinal` на auth-bound ключі; native registration лише після authenticated decrypt і file validation. Boolean/callback без doFinal не відкриває БД. Новий unconstrained key не розшифровує старий slot.
 
@@ -87,16 +87,6 @@ domain/header bytes залишаються автентифікованими.
 Cancel/error очищують input/material і request; cancel enrollment може залишити чинну відкриту сесію, але не створює нового доступу. Background/manual lock/ViewModel clear/Activity destruction скасовують prompt і pending bytes до прийняття результатів. Busy enrollment/open на background locks immediately за existing contract. Звичайна відкрита сесія без pending biometric operation зберігає погоджений auto-lock grace. Rotation скасовує prompt; пізній callback не повторює operation. Process death не відновлює plaintext/request; completed encrypted slot зберігається.
 
 KeyPermanentlyInvalidatedException/missing key/corruption/context mismatch/decrypt failure залишають locked unlock без сесії, показують master required і не створюють replacement key. Доступ знову налаштовується лише явною fresh master verification. Звичайний save із fresh DEK не потребує slot refresh. Зміна password/salt/KDF вимагає master та new enrollment.
-
-## Перевірки
-
-Rust RED/GREEN: enrollment fresh wrong master/current unrelated handle rejected; binary strict length/IDs/context; authenticated wrapper/header/body/model rejection; save з новим DEK й довшим/коротшим payload + biometric reopen; v1/password/portable independently reopen; session limits/closed handles; no handle on any error.
-
-JVM/JNI RED/GREEN: реальний native enrollment/reopen з wiping original arrays на success/error; codec bounds/extra bytes/header tampering/wrong source; AES-GCM fixture demonstrates AAD and replacement key rejection; cancel/lock/background/request replacement/late callback/provider read races cannot publish slot or register session. Fake callback/missing CryptoObject must not reach native; mock callbacks do not prove Keystore.
-
-Instrumentation: production KeyInfo policy; doFinal without prompt rejected; fake success cannot decrypt; unconstrained replacement rejects old ciphertext. Interactive opt-in/positive unlock/cancel/rotation and real new fingerprint enrollment invalidation are device acceptance checks. No device execution claim from compilation. Real fingerprint addition requires a disposable test device and human enrollment.
-
-Final checks: check.sh, build-apk.sh incl debug/release tests and optimized R8/ABI/JNI/factory/wipe/ISC contracts, focused lint, codegraph sync/status. Fresh Sonar revision must be the corrected commit; historical green report is not evidence. Publish/push/CI requires concrete checked changes then user approval per agreed plan. Unavailable device/cloud checks explicitly remain unconfirmed.
 
 ## Межі довіри
 
