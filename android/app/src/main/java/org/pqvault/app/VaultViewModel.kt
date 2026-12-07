@@ -2,6 +2,7 @@ package org.pqvault.app
 
 import android.app.Application
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.content.edit
@@ -65,6 +66,10 @@ data class VaultUiState(
     val generatorError: String? = null,
     val darkTheme: Boolean? = null,
     val autoLockSeconds: Int = AutoLockSettings.DEFAULT_SECONDS,
+    val biometricAvailable: Boolean = false,
+    val biometricEnabled: Boolean = false,
+    val canBiometricUnlock: Boolean = false,
+    val biometricSettingsOpen: Boolean = false,
 )
 
 class VaultViewModel @JvmOverloads constructor(
@@ -83,6 +88,12 @@ class VaultViewModel @JvmOverloads constructor(
     @Volatile private var newDocument = false
     private val preferences = application.getSharedPreferences("appearance", 0)
     private val leases = NativeSessionLease()
+    private val biometricSlots = BiometricSlotStorage(File(application.noBackupFilesDir, "biometric"))
+    private val biometric: BiometricUnlock? = if (Build.VERSION.SDK_INT >= 30)
+        BiometricUnlock(biometricSlots, BiometricKeystore(), JniBiometricNative) else null
+    private var biometricPrompt: BiometricPromptAdapter? = null
+    private var biometricPromptOwner: Any? = null
+    private var biometricRequest: BiometricUnlock.Request? = null
     private val saver = VaultSessionSaver(leases, persistenceNative)
     private val revealGeneration = AtomicLong(0)
     private val entryCopy = SecretBuffer()
@@ -91,7 +102,7 @@ class VaultViewModel @JvmOverloads constructor(
     private val clipboard = AndroidPasswordClipboard.get(application)
     private val clipboardOwner = Any()
     private val lifecycleOwners = ForegroundOwners()
-    private var backgrounded = false
+    @Volatile private var backgrounded = false
     private var autoLockJob: Job? = null
     private val autoLock = BackgroundAutoLock(SystemClock::elapsedRealtime, { milliseconds, action ->
         autoLockJob?.cancel()
@@ -114,6 +125,10 @@ class VaultViewModel @JvmOverloads constructor(
         hasBackupSnapshot = backup != null,
         backupTime = backup?.capturedAt,
         inputRevision = leases.epoch(),
+        biometricAvailable = strongBiometricAvailable(),
+        biometricEnabled = (candidate ?: location)?.let { biometricSlots.exists(it.id) } == true,
+        canBiometricUnlock = !newDocument && strongBiometricAvailable() &&
+            (candidate ?: location)?.let { biometricSlots.exists(it.id) } == true,
         darkTheme = when (preferences.getString("theme", "system")) {
             "dark" -> true; "light" -> false; else -> null
         },
@@ -121,6 +136,149 @@ class VaultViewModel @JvmOverloads constructor(
             preferences.getInt("auto-lock-seconds", AutoLockSettings.DEFAULT_SECONDS)
         }.getOrDefault(AutoLockSettings.DEFAULT_SECONDS))
     )
+
+    private fun strongBiometricAvailable() = Build.VERSION.SDK_INT >= 30 && BiometricKeystore.available(getApplication())
+
+    fun attachBiometricPrompt(owner: Any, prompt: BiometricPromptAdapter) {
+        if (biometricPromptOwner !== owner) cancelBiometric()
+        biometricPromptOwner = owner; biometricPrompt = prompt
+    }
+
+    fun detachBiometricPrompt(owner: Any) {
+        if (biometricPromptOwner !== owner) return
+        cancelBiometric()
+        biometricPrompt = null; biometricPromptOwner = null
+    }
+
+    fun openBiometricSettings() {
+        if (!backgrounded && !state.value.busy && leases.current() > 0 && strongBiometricAvailable())
+            state.value = state.value.copy(biometricSettingsOpen = true, error = null)
+    }
+
+    fun closeBiometricSettings() { state.value = state.value.copy(biometricSettingsOpen = false) }
+
+    fun cancelBiometric() {
+        val pending = biometricRequest
+        biometricRequest = null
+        biometric?.cancel(); biometricPrompt?.cancel()
+        if (pending != null) state.value = state.value.copy(busy = false, biometricSettingsOpen = false)
+    }
+
+    fun enrollBiometric(password: ByteArray) = startBiometric(password)
+    fun unlockBiometric() = startBiometric(null)
+
+    private fun startBiometric(password: ByteArray?) {
+        val controller = biometric
+        val prompt = biometricPrompt
+        val enrolling = password != null
+        val current = leases.current()
+        val source = if (enrolling) location else candidate ?: location
+        if (controller == null || prompt == null || source == null || backgrounded || state.value.busy ||
+            !strongBiometricAvailable() || newDocument || (enrolling && (current <= 0 || candidate != null)) ||
+            (!enrolling && current != 0L)) { password?.fill(0); return }
+        val epoch = if (password != null) leases.beginPassword(password) else leases.epoch()
+        val request = try {
+            controller.begin(source.id, password) {
+                !backgrounded && leases.epoch() == epoch && leases.current() == current &&
+                    (if (enrolling) location === source && candidate == null else (candidate ?: location) === source)
+            }
+        } catch (_: Exception) {
+            if (password != null) leases.finishPassword(password)
+            state.value = state.value.copy(error = "Біометричний доступ недоступний для цього файла. Потрібен майстер-пароль.")
+            return
+        }
+        biometricRequest = request
+        state.value = state.value.copy(busy = true, error = null, notice = null, biometricSettingsOpen = false)
+        viewModelScope.launch {
+            try {
+                val cipher = withContext(ioDispatcher) {
+                    operation.withLock {
+                        check(controller.accept(request) {})
+                        val data = if (enrolling) files.readForBiometricEnrollment(source) else files.open(source)
+                        check(controller.accept(request) {})
+                        if (enrolling) controller.prepareEnrollment(request, current, data)
+                        else controller.prepareUnlock(request, data)
+                    }
+                }
+                if (!controller.accept(request) {
+                    prompt.authenticate(cipher, enrolling,
+                        onResult = { returned -> completeBiometric(request, source, epoch, enrolling, returned) },
+                        onError = { biometricFailed(request, epoch) })
+                }) finishBiometric(request)
+            } catch (_: Exception) { biometricFailed(request, epoch) }
+            finally { if (password != null) leases.finishPassword(password) }
+        }
+    }
+
+    private fun completeBiometric(request: BiometricUnlock.Request, source: VaultLocation, epoch: Long,
+        enrolling: Boolean, returned: javax.crypto.Cipher?) {
+        val controller = biometric ?: return
+        viewModelScope.launch {
+            var opened = 0L
+            try {
+                val next = withContext(ioDispatcher) {
+                    operation.withLock {
+                        check(controller.accept(request) {})
+                        if (enrolling) { controller.completeEnrollment(request, returned); null }
+                        else {
+                            opened = controller.completeUnlock(request, returned)
+                            check(controller.accept(request) {})
+                            readSnapshot(opened, state.value.copy(screen = Screen.Entries, hasVault = true,
+                                biometricEnabled = true, biometricAvailable = true))
+                        }
+                    }
+                }
+                if (!controller.accept(request) {
+                    if (enrolling) state.value = state.value.copy(busy = false, biometricEnabled = true,
+                        notice = "Біометрію налаштовано. Майстер-пароль потрібен для відновлення та нових відбитків.")
+                    else {
+                        check(next != null && leases.register(opened, epoch))
+                        location = source; candidate = null; newDocument = false
+                        clearBackup()
+                        state.value = next.copy(canReturnToCurrent = false, hasBackupSnapshot = false,
+                            backupTime = null, notice = null, canBiometricUnlock = true)
+                        opened = 0L // Ownership transferred to the session lease after native and snapshot checks.
+                    }
+                }) discardOpenedNative(opened)
+            } catch (_: Exception) {
+                discardOpenedNative(opened)
+                biometricFailed(request, epoch)
+            } finally { finishBiometric(request) }
+        }
+    }
+
+    private fun biometricFailed(request: BiometricUnlock.Request, epoch: Long) {
+        if (biometricRequest === request && leases.epoch() == epoch && !backgrounded)
+            state.value = state.value.copy(busy = false, error = "Біометрію не підтверджено. Потрібен майстер-пароль; повторне налаштування доступне в налаштуваннях.")
+        finishBiometric(request)
+    }
+
+    private fun finishBiometric(request: BiometricUnlock.Request) {
+        biometric?.finish(request)
+        if (biometricRequest === request) {
+            biometricRequest = null
+            biometricPrompt?.cancel()
+        }
+    }
+
+    fun disableBiometric() {
+        val source = location ?: return
+        val controller = biometric ?: return
+        if (backgrounded || state.value.busy || leases.current() <= 0) return
+        val current = leases.current(); val epoch = leases.epoch()
+        state.value = state.value.copy(busy = true, biometricSettingsOpen = false)
+        viewModelScope.launch {
+            try {
+                withContext(ioDispatcher) { operation.withLock {
+                    if (!backgrounded && sessionIsCurrent(current, epoch) && location === source) controller.disable(source.id)
+                } }
+                if (!backgrounded && sessionIsCurrent(current, epoch)) state.value = state.value.copy(busy = false, biometricEnabled = false,
+                    notice = "Біометричний доступ вимкнено. Файл бази збережено.")
+            } catch (_: Exception) {
+                if (sessionIsCurrent(current, epoch)) state.value = state.value.copy(busy = false, error = "Не вдалося вимкнути біометричний доступ.")
+            }
+        }
+    }
 
     fun selectDocument(uri: Uri, create: Boolean) {
         if (backgrounded) return
@@ -461,6 +619,7 @@ class VaultViewModel @JvmOverloads constructor(
         if (lifecycleOwners.isActive()) return
         if (backgrounded && !immediately) return
         backgrounded = true
+        closeBiometricSettings()
         setForeground(false)
         // In-flight unlock/save cannot retain a session safely across a provider boundary.
         if (immediately || leases.current() <= 0 || state.value.busy) { lock(); return }
@@ -622,6 +781,8 @@ class VaultViewModel @JvmOverloads constructor(
     }
 
     fun lock() {
+        cancelBiometric()
+        closeBiometricSettings()
         autoLock.cancel()
         autoLockJob?.cancel(); autoLockJob = null
         revealGeneration.incrementAndGet()
@@ -643,6 +804,8 @@ class VaultViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        cancelBiometric()
+        biometricPrompt = null; biometricPromptOwner = null
         clearBackup()
         backgrounded = true
         autoLock.cancel()

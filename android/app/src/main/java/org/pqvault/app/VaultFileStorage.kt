@@ -27,6 +27,15 @@ class VaultFileStorage(private val documents: DocumentIo, private val recovery: 
         return bytes
     }
 
+    /** Enrollment must not rebase a live session on an unauthenticated provider replacement. */
+    fun readForBiometricEnrollment(location: VaultLocation): ByteArray {
+        val baseline = expected[location.id] ?: throw IOException("Document has not been opened")
+        val bytes = readDocument(location.id)
+        validate(bytes)
+        if (!MessageDigest.isEqual(baseline, digest(bytes))) throw IOException("Document changed externally")
+        return bytes
+    }
+
     fun create(location: VaultLocation, encrypted: ByteArray, continueOperation: () -> Boolean = { true }) {
         check(continueOperation()) { "Operation invalidated" }
         check(location.writable) { "Document is read-only" }

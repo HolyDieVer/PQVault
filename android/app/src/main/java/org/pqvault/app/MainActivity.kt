@@ -72,6 +72,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         vault.onForeground(foregroundOwner)
+        if (android.os.Build.VERSION.SDK_INT >= 30)
+            vault.attachBiometricPrompt(foregroundOwner, BiometricPromptController(this))
         foreground = true
         pendingResult?.let { pendingResult = null; it() }
         vault.refreshLockedState()
@@ -95,8 +97,14 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         foreground = false
         vault.onBackground(foregroundOwner, immediately = isFinishing)
+        vault.detachBiometricPrompt(foregroundOwner)
         content.disposeComposition()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        vault.detachBiometricPrompt(foregroundOwner)
+        super.onDestroy()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -213,6 +221,11 @@ private fun UnlockScreen(state: VaultUiState, vault: VaultViewModel, onRecovery:
         OutlinedTextField(password, { password = it }, label = { Text("Майстер-пароль") },
             modifier = Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        if (state.canBiometricUnlock) OutlinedButton(onClick = {
+            password = ""; confirmation = ""; vault.unlockBiometric()
+        }, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("biometric-unlock")) {
+            Text("Розблокувати біометрією")
+        }
         if (!state.hasVault) {
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Повторіть пароль") },
@@ -324,6 +337,7 @@ private fun SettingsScreen(state: VaultUiState, vault: VaultViewModel, onBackup:
     val seconds = AutoLockSettings.parseSeconds(timeout)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Налаштування", style = MaterialTheme.typography.headlineLarge)
+        BiometricSettings(state, vault)
         Text("Оформлення", style = MaterialTheme.typography.titleMedium)
         for ((label, value) in listOf("Як у системі" to null, "Світла тема" to false, "Темна тема" to true)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

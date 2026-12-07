@@ -108,6 +108,22 @@ class VaultFileStorageTest {
         assertArrayEquals(sample(2), destination.readBytes())
     }
 
+    @Test fun failedBiometricEnrollmentReadNeverRebasesTheLiveSessionOnAnExternalReplacement() {
+        val file = temp.newFile("biometric-substitution.pqv").apply { writeBytes(sample(1)) }
+        val storage = VaultFileStorage(DiskDocuments(), temp.newFolder("biometric-recovery"))
+        val source = location(file)
+        storage.open(source)
+        assertArrayEquals(sample(1), storage.readForBiometricEnrollment(source))
+        file.writeBytes(sample(7))
+        assertThrows(Exception::class.java) { storage.readForBiometricEnrollment(source) }
+        assertThrows(Exception::class.java) { storage.save(source, sample(2)) }
+        assertArrayEquals(sample(7), file.readBytes())
+        assertTrue(storage.hasRecovery(source))
+        val destination = location(temp.newFile("biometric-recovery-copy.pqv"))
+        storage.exportRecovery(source, destination)
+        assertArrayEquals(sample(2), File(destination.id).readBytes())
+    }
+
     @Test fun interruptedWritesRetainPendingEncryptedChangesForExplicitRecovery() {
         val file = temp.newFile("original.pqv").apply { writeBytes(sample(1)) }
         val destination = temp.newFile("recovered.pqv")
