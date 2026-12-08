@@ -48,23 +48,28 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install the pinned Rust toolchain
-        run: rustup show
+      - name: Install the pinned Rust toolchain and coverage tool
+        run: |
+          rustup show
+          rustup component add llvm-tools-preview
+          cargo install --locked --version 0.6.21 cargo-llvm-cov
 
-      - name: Rust and JVM/JNI checks
-        run: bash scripts/check.sh
+      - name: Rust and JVM/JNI checks with coverage
+        run: bash scripts/check.sh --coverage
 
       - name: Prepare Android SDK 35
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
 
-      - name: Android JVM tests, lint and Kotlin analysis dependencies
+      - name: Android JVM tests, coverage, lint and Kotlin analysis dependencies
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:writeSonarLibraries --console=plain
+        run: ./gradlew :app:jacocoDebugUnitTestReport :app:testReleaseUnitTest :app:lintDebug :app:writeSonarLibraries --console=plain
 
       - name: Prepare analysis reports
         if: steps.sonar.outcome == 'success'
         run: |
           mkdir -p target/sonar
+          test -s target/sonar/rust.lcov
+          test -s android/app/build/reports/jacoco/debug/jacoco.xml
           cargo clippy --locked --workspace --all-targets --message-format=json > target/sonar/clippy.json
           cat sonar-project.properties android/app/build/sonar/libraries.properties > target/sonar/sonar-project.properties
 

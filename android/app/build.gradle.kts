@@ -1,10 +1,15 @@
+import org.gradle.testing.jacoco.tasks.JacocoReport
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    jacoco
 }
 
 dependencyLocking { lockAllConfigurations() }
+
+jacoco { toolVersion = "0.8.13" }
 
 android {
     namespace = "org.pqvault.app"
@@ -49,6 +54,24 @@ android {
 tasks.withType<Test>().configureEach {
     jvmArgs("-Djava.library.path=${rootProject.projectDir.parentFile}/target/debug")
     systemProperty("pqvault.projectRoot", rootProject.projectDir.parentFile.absolutePath)
+}
+
+tasks.register<JacocoReport>("jacocoDebugUnitTestReport") {
+    group = "verification"
+    description = "Generates Kotlin/Java coverage for SonarQube from debug JVM tests."
+    dependsOn("testDebugUnitTest")
+    executionData(layout.buildDirectory.file("jacoco/testDebugUnitTest.exec"))
+    sourceDirectories.setFrom(files("src/main/java", "src/main/kotlin"))
+    classDirectories.setFrom(
+        fileTree(layout.buildDirectory.dir("tmp/kotlin-classes/debug")),
+        fileTree(layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes"))
+    )
+    reports {
+        xml.required.set(true)
+        xml.outputLocation.set(layout.buildDirectory.file("reports/jacoco/debug/jacoco.xml"))
+        html.required.set(true)
+        csv.required.set(false)
+    }
 }
 
 // Give the CLI scanner the actual Kotlin classpath without adding a Gradle plugin.
