@@ -11,7 +11,7 @@
 > build paths and verification, see the [English README](README.md).
 > The translated overview below describes 0.6.1.
 
-[English](README.md) · [Українська](README.uk.md) · [Попередній російський огляд](README.ru.md)
+[English](README.md) · [Українська](README.uk.md) · [Español](README.es.md) · [中文](README.zh.md)
 
 Офлайн-прототип менеджера паролів для Android: інтерфейс Kotlin/Jetpack Compose
 та криптографічне ядро Rust, з'єднані через JNI.
@@ -144,8 +144,6 @@ signer; приватні ключі підпису та локальні баз�
 
 ## Документація та обмеження
 
-Частина докладних специфікацій залишається російською або англійською.
-
 - [Архітектура](docs/ARCHITECTURE.md), [модель загроз](docs/THREAT_MODEL.md),
   [криптоспецифікація](docs/CRYPTO_SPEC.md).
 - [Файли/відновлення](docs/FILE_STORAGE.md),
@@ -154,7 +152,7 @@ signer; приватні ключі підпису та локальні баз�
   [ліцензії значків](docs/ICON_LICENSES.md), [R8](docs/R8.md).
 - [Сумісність KDBX](docs/KDBX_COMPATIBILITY.md),
   [PQC-залежності/вектори](docs/PQC_DEPENDENCIES.md).
-- [Пояснення безпеки російською](docs/HOW_IT_WORKS_AND_SECURITY_RU.md).
+- [Пояснення безпеки](docs/HOW_IT_WORKS_AND_SECURITY_RU.md).
 
 Відкат до старої автентичної бази не виявляється. Відмови провайдера, призупинення
 процесу, шкідливі клавіатури/accessibility та компрометація ОС/root залишаються

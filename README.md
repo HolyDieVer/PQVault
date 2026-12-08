@@ -1,6 +1,6 @@
 # PQVault
 
-[English](README.md) · [Українська](README.uk.md) · [Previous Russian overview](README.ru.md)
+[English](README.md) · [Українська](README.uk.md) · [Español](README.es.md) · [中文](README.zh.md)
 
 An offline Android password-vault prototype with a Kotlin/Jetpack Compose UI
 and a Rust cryptographic core connected through JNI.
@@ -159,8 +159,6 @@ deletes app-private vault/recovery data.
 
 ## Documentation and limits
 
-Some detailed specifications remain in Russian or English.
-
 - [Architecture](docs/ARCHITECTURE.md), [threat model](docs/THREAT_MODEL.md),
   [crypto specification](docs/CRYPTO_SPEC.md).
 - [File storage/recovery](docs/FILE_STORAGE.md),
@@ -170,7 +168,7 @@ Some detailed specifications remain in Russian or English.
 - [UI motion](docs/UI_MOTION.md): animations included since 0.6.3 and their security constraints.
 - [KDBX compatibility](docs/KDBX_COMPATIBILITY.md),
   [PQC dependencies/vectors](docs/PQC_DEPENDENCIES.md).
-- [Security explanation in Russian](docs/HOW_IT_WORKS_AND_SECURITY_RU.md).
+- [Security explanation](docs/HOW_IT_WORKS_AND_SECURITY_RU.md).
 
 There is no protection against replaying an older authentic vault. Provider
 failures, process suspension, malicious keyboards/accessibility services and
