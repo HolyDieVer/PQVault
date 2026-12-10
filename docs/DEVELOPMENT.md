@@ -109,13 +109,6 @@ app data loses private/recovery copies; external documents remain in their selec
 provider. KDBX import and PQC identity/sharing screens are not implemented.
 See FILE_STORAGE.md for partial-write/recovery and lifecycle semantics.
 
-## CodeGraph
-
-After source changes run `codegraph sync`, then `codegraph status`.
-Use `codegraph explore "SessionStore seal receive_dek"` before locating/editing
-code. `.codegraph/.gitignore` is versioned; its generated database/logs remain
-local. On a fresh clone the user can build the index with `codegraph init --yes .`.
-
 Android0.5.1 adds 26 publisher-verified lint build-tool artifacts for the first
 release lint run. Existing app dependency versions/lockfile are unchanged.
 Publisher URLs, digest types and pinned SHA-256 values: [R8_LINT_PROVENANCE.json](R8_LINT_PROVENANCE.json).

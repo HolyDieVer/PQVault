@@ -41,7 +41,6 @@ compile/target SDK35, фактичний APK minSdk26. Реліз/tag/push не 
 | lintDebug + lintRelease з ARM AAPT2 override | exit0,0errors, VectorPath0;24debug/16release warnings про unchanged pins |
 | Optimized APK verifier |15 JNI signatures/exports,15 explicit wipe paths, public Application factory,16KiB ELF alignment,8retained icons/2removed, exact ISC bytes;5damaged DEX variants rejected |
 | apksigner verify --verbose --print-certs | exit0 для всіх5APK; APK v2 signature, один development signer |
-| codegraph sync + status | exit0, index up to date:88files/1949nodes/5816edges |
 | Diff | git diff --check exit0; dependency pins/locks не змінено, PNG не додано |
 
 Відтворено RED до production змін: legacy icon fallback; відсутні native API/
@@ -102,7 +101,7 @@ Certificate SHA-256:
 - Детермінований JVM тест actual ViewModel withContext dispatcher/mutex cancellation
   не додано: немає Android runtime/Robolectric/coroutines-test у pinned scope.
   Production controller/lease paths тестовано; VM cleanup ownership перевірено
-  рев'ю та CodeGraph, device runtime залишається окремим критерієм.
+  рев'ю, device runtime залишається окремим критерієм.
 - Стирання внутрішніх native/JCA/IME/compiler копій фізично не доведене.
   Вже запущена операція може завершитися після локального lock. Same-context
   authentic copies/rollback, OS/root compromise і malicious signed APK
@@ -111,5 +110,5 @@ Certificate SHA-256:
 ## Рішення виконання
 
 Працювали в явно зазначеному /root/projects/PQV на окремій гілці, зберігши
-наявний CodeGraph/build cache й початкові plan documents. Спільна паралельна
-робота в цьому checkout потребуватиме координації. Клон не індексовано.
+наявний build cache й початкові plan documents. Спільна паралельна
+робота в цьому checkout потребуватиме координації.

@@ -61,7 +61,7 @@ SAF-інтерфейсу стосуються саме версії0.1. Проє
 ## 1. Реализовано и протестировано
 
 - Cargo Workspace из шести crates, Rust1.94.0, точные версии зависимостей,
-  Cargo.lock, MIT LICENSE, README и CodeGraph.
+  Cargo.lock, MIT LICENSE и README.
 - Модели записей/категорий, CRUD, проверка UUID/ссылок/размеров/времени,
   редактирование с сохранением даты создания, zeroization и redacted Debug.
 - Argon2id → KEK → случайный DEK → AES-256-GCM; аутентифицированный
@@ -176,7 +176,7 @@ Iced0.14.0 подтверждён как latest stable; upstream не заявл
 ```text
 PQV/
 ├── Cargo.toml / Cargo.lock / rust-toolchain.toml / LICENSE / README.md
-├── .gitignore / .cargo/config.toml / .codegraph/
+├── .gitignore / .cargo/config.toml
 ├── crates/
 │   ├── pqvault-core/{src,tests}
 │   ├── pqvault-crypto/{src,tests}
@@ -196,8 +196,7 @@ PQV/
           IMPLEMENTATION_STATUS}.md
 ```
 
-CodeGraph создан, sync/status успешны:37files,628nodes,1935edges.
-Generated database/logs локальны и не коммитятся. Исходный prompt сохранён.
+Исходный prompt сохранён.
 Локальная ветка `bootstrap/pqvault`; remote/push/PR не создавались.
 
 ## Команды и оставшаяся работа
@@ -205,7 +204,6 @@ Generated database/logs локальны и не коммитятся. Исхо�
 ```bash
 bash scripts/check.sh
 bash scripts/build-apk.sh
-codegraph explore "SessionStore seal receive_dek"
 ```
 
 Установка инструментов и device-test команды: DEVELOPMENT.md.

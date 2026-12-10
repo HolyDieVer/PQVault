@@ -80,7 +80,6 @@ write залишаються. Encrypted save snapshot helper стає private; �
 | R8/ABI/ISC |15 JNI methods/exports і15 явних wipe paths на кожному APK;4 ABI,16KiB alignment, public ViewModel factory,8 іконок і exact ISC;5 пошкоджених DEX mutations відхилено |
 | `apksigner verify --verbose --print-certs` | exit0 для всіх5APK; APK v2, один незмінний development signer |
 | AAPT2 badging | package org.pqvault.app, versionCode11, versionName0.6.4-biometric-fix-prototype, minSdk26/target35 |
-| CodeGraph sync/status | exit0,93files/2043nodes/6107edges; index up to date |
 | Source/spec review | Обидва дефекти AOSP підтверджено незалежно; full review і scoped re-review погоджено, усі3 findings закрито |
 | Diff/pins | `git diff --check` exit0; native code, dependency versions, lockfiles та verification metadata не змінені |
 
@@ -145,7 +144,7 @@ SHA-256: `81fa59bfb3942c8ae80b361d651156af1f55d8bd6416364db9f0cff35b98c991`, 539
 та повторно зібрано; scoped re-review погоджено. Універсальний APK перевірено
 verifier-ом R8/JNI/wipe/ABI/ISC без повторних mutation self-tests; підпис v2,
 version/SDK і наявність fingerprint drawable перевірено в самому APK.
-CodeGraph sync/status і git diff --check пройшли.
+git diff --check пройшов.
 
 Rust і повна debug/release JVM матриця не запускалися повторно: їхній код не
 змінений. Android instrumentation лише скомпільовано, на телефоні не запускалося.

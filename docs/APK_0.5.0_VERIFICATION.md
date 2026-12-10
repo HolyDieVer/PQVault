@@ -37,7 +37,7 @@ The320×480/640×320dp, font scales1/2, actual light/dark theme matrix is compil
 but not rendered here. No physical-device/emulator UI, IME, TalkBack, screenshot
 or clipboard-timing validation is claimed.
 
-CodeGraph sync/status: up to date. Prototype for synthetic data only until
+Prototype for synthetic data only until
 independent audit. Native keys/metadata intentionally remain in process memory
 during the grace period; process suspension/native mutex contention can delay
 physical cleanup. See AUTO_LOCK.md and THREAT_MODEL.md. Dependencies, encryption

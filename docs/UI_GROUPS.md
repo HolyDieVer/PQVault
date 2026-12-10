@@ -25,7 +25,7 @@ Implementation/checklist:
   48dp, read-only, lock and responsive/theme instrumentation tests.
 - [x] Release: versionCode 4 / 0.4.0-prototype; check.sh, build-apk.sh;
   verify signature and previous signer, copy APK into /sdcard/Download;
-  codegraph sync/status and document actual device-test availability/results.
+  document actual device-test availability/results.
 
 Existing document/recovery persistence, lease epochs, secret-buffer cleanup,
 clipboard ownership and lock handling are retained. No pinned dependency changes.

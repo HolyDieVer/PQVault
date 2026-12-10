@@ -5,9 +5,6 @@
 /plan.md
 /docs/superpowers/
 /.superpowers/
-/.codegraph/*.db*
-/.codegraph/*.lock
-/.codegraph/logs/
 /.tools/
 /.artifacts/
 /.scannerwork/

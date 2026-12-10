@@ -31,8 +31,6 @@ and ungrouped membership, lock and late JNI results. The layout matrix covers
 not been rendered/executed here. No physical-device, emulator, TalkBack, IME,
 screenshot/FLAG_SECURE or clipboard timing validation is claimed.
 
-`codegraph sync` and `codegraph status` succeeded: index up to date.
-
 Prototype for synthetic data only until independent audit. Dependencies and
 cryptographic algorithms/header format remain pinned and unchanged.0.4.0 reads
 old vaults; earlier app versions may reject new icon fields after a0.4.0 save.
