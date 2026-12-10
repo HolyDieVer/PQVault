@@ -76,6 +76,13 @@ class VaultViewModel @JvmOverloads constructor(
     private val passwordNative: PasswordNative = JniPasswordNative,
     private val persistenceNative: VaultPersistenceNative = jniVaultPersistenceNative,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val biometricFactory: (File) -> BiometricUnlock? = { directory ->
+        if (Build.VERSION.SDK_INT >= 30) BiometricUnlock(BiometricSlotStorage(directory), BiometricKeystore(), JniBiometricNative)
+        else null
+    },
+    private val biometricAvailability: (Application) -> Boolean = { app ->
+        Build.VERSION.SDK_INT >= 30 && BiometricKeystore.available(app)
+    },
 ) : AndroidViewModel(application) {
     private val documents = AndroidDocumentIo(application)
     private val files = VaultFileStorage(documents, File(application.filesDir, "vault-recovery"))
@@ -86,8 +93,7 @@ class VaultViewModel @JvmOverloads constructor(
     private val leases = NativeSessionLease()
     @Volatile private var strongBiometricReady = false
     private val biometricSlots = BiometricSlotStorage(File(application.noBackupFilesDir, "biometric"))
-    private val biometric: BiometricUnlock? = if (Build.VERSION.SDK_INT >= 30)
-        BiometricUnlock(biometricSlots, BiometricKeystore(), JniBiometricNative) else null
+    private val biometric: BiometricUnlock? = biometricFactory(File(application.noBackupFilesDir, "biometric"))
     private var biometricPrompt: BiometricPromptAdapter? = null
     private var biometricPromptOwner: Any? = null
     private var biometricRequest: BiometricUnlock.Request? = null
@@ -138,7 +144,7 @@ class VaultViewModel @JvmOverloads constructor(
         if (Build.VERSION.SDK_INT < 30) return
         val epoch = leases.epoch()
         viewModelScope.launch {
-            val available = withContext(ioDispatcher) { BiometricKeystore.available(getApplication()) }
+            val available = withContext(ioDispatcher) { biometricAvailability(getApplication()) }
             if (backgrounded || !lifecycleOwners.isActive()) return@launch
             if (leases.epoch() != epoch) {
                 // A foreground file selection/lock can invalidate the first query.

@@ -4,6 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BiometricFailureTest {
+    @Test fun userMessagesCoverEveryRecoveryActionWithoutLeakingProviderText() {
+        val messageCases = listOf(
+            Triple(BiometricStage.Prompt, BiometricProblem.Cancelled, null),
+            Triple(BiometricStage.Prompt, BiometricProblem.Unavailable, "Увімкніть біометрію в налаштуваннях телефона."),
+            Triple(BiometricStage.Prompt, BiometricProblem.LockedOut, "Біометрія тимчасово заблокована. Спробуйте пізніше."),
+            Triple(BiometricStage.Prompt, BiometricProblem.PermanentlyLockedOut, "Розблокуйте телефон кодом і спробуйте біометрію знову."),
+            Triple(BiometricStage.FileRead, BiometricProblem.Failed, "Не вдалося прочитати базу. Перевірте доступ до файла."),
+            Triple(BiometricStage.MasterVerification, BiometricProblem.Failed, "Не вдалося перевірити майстер-пароль. Спробуйте ще раз."),
+            Triple(BiometricStage.Prompt, BiometricProblem.Failed, "Не вдалося підтвердити біометрію. Спробуйте ще раз."),
+            Triple(BiometricStage.Aad, BiometricProblem.Failed, "Не вдалося зберегти біометричний доступ. Спробуйте ще раз."),
+            Triple(BiometricStage.Encrypt, BiometricProblem.Failed, "Не вдалося зберегти біометричний доступ. Спробуйте ще раз."),
+            Triple(BiometricStage.SlotWrite, BiometricProblem.Failed, "Не вдалося зберегти біометричний доступ. Спробуйте ще раз."),
+            Triple(BiometricStage.KeyGeneration, BiometricProblem.Failed, "Не вдалося налаштувати біометрію. Спробуйте ще раз."),
+        )
+        for ((stage, problem, message) in messageCases) {
+            val failure = BiometricFailure(stage, problem, Exception("Synthetic secret provider text"))
+            assertEquals(message, failure.userMessage(true))
+        }
+        assertEquals("Введіть майстер-пароль. Біометрію можна налаштувати знову.",
+            BiometricFailure(BiometricStage.Decrypt).userMessage(false))
+        assertEquals("Спробуйте біометрію ще раз або введіть майстер-пароль.",
+            BiometricFailure(BiometricStage.Prompt).userMessage(false))
+        for (code in listOf(1, 11, 12)) assertEquals(BiometricProblem.Unavailable, BiometricFailure.prompt(code).problem)
+        assertEquals(BiometricProblem.Failed, BiometricFailure.prompt(999).problem)
+        val existing = BiometricFailure(BiometricStage.Prompt)
+        assertSame(existing, BiometricFailure.at(BiometricStage.Decrypt, existing))
+        assertEquals(BiometricStage.Decrypt, BiometricFailure.at(BiometricStage.Decrypt, Exception()).stage)
+    }
+
     @Test fun cancellingEitherFlowHasNoErrorOrRetryAction() {
         for (code in listOf(5, 10)) {
             val failure = BiometricFailure.prompt(code)

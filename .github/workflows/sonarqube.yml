@@ -70,6 +70,8 @@ jobs:
           mkdir -p target/sonar
           test -s target/sonar/rust.lcov
           test -s android/app/build/reports/jacoco/debug/jacoco.xml
+          source <(cargo llvm-cov show-env --export-prefix)
+          cargo llvm-cov report --lcov --output-path target/sonar/rust.lcov
           cargo clippy --locked --workspace --all-targets --message-format=json > target/sonar/clippy.json
           cat sonar-project.properties android/app/build/sonar/libraries.properties > target/sonar/sonar-project.properties
 

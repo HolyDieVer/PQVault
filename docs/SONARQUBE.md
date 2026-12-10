@@ -39,6 +39,14 @@ Workflow: [`.github/workflows/sonarqube.yml`](../.github/workflows/sonarqube.yml
 - Android: JVM-тесты debug/release, JaCoCo 0.8.13 для debug JVM-тестов и Android
   Lint debug. XML-покрытие сохраняется в
   `android/app/build/reports/jacoco/debug/jacoco.xml`.
+- Robolectric запускает Android ViewModel и Compose в `src/test`, Mockito
+  подменяет границы Android Keystore и BiometricPrompt, а coroutine test
+  dispatcher управляет асинхронными операциями. Эти зависимости используются
+  только в тестах. Тесты проверяют реальные UI-действия, обработку ошибок,
+  отмену и запоздалые callbacks; операции хранилища проходят через настоящий JNI.
+- Rust LCOV включает workspace-тесты, JVM/JNI smoke test и вызовы JNI из
+  Android JVM-тестов. CI передаёт `LLVM_PROFILE_FILE` между шагами и повторно
+  собирает LCOV после Gradle, чтобы учесть все нативные вызовы.
 - Sonar: Rust в шести crates, Kotlin и XML Android; сложность, дублирование,
   проблемы сопровождаемости и находки доступных правил безопасности.
 - В Sonar импортируются JSON Clippy, XML Android Lint, Rust LCOV и JaCoCo XML.
@@ -50,8 +58,9 @@ Workflow: [`.github/workflows/sonarqube.yml`](../.github/workflows/sonarqube.yml
 
 GitHub Actions закреплены по commit SHA; версии существующих зависимостей
 Rust/Android не изменены, проверка целостности остаётся строгой. Новые
-JaCoCo/ASM-зависимости закреплены в Gradle lockfile; их SHA-256 сверены с
-Maven Central и добавлены в verification metadata. Для чистой x86_64-сборки
+зависимости тестов и покрытия закреплены в Gradle lockfile; их SHA-256 сверены
+с артефактами Maven Central / Google Maven и добавлены в verification metadata.
+Для чистой x86_64-сборки
 добавлены отсутствовавшие SHA-256 четырёх артефактов, сверенные с опубликованными
 контрольными суммами: метаданные `junit-bom` 5.10.2 и 5.9.2 из Maven Central
 и Linux AAPT2/POM `8.9.2-12782657` из Google Maven:
@@ -82,8 +91,11 @@ Quality Gate — общий порог качества, а не оценка б
 rustup component add llvm-tools-preview
 cargo install --locked --version 0.6.21 cargo-llvm-cov
 bash scripts/check.sh --coverage
+source <(cargo llvm-cov show-env --export-prefix)
 cd android
 ./gradlew :app:jacocoDebugUnitTestReport :app:testReleaseUnitTest :app:lintDebug :app:writeSonarLibraries --console=plain
+cd ..
+cargo llvm-cov report --lcov --output-path target/sonar/rust.lcov
 ```
 
 Без `--coverage` команда `bash scripts/check.sh` по-прежнему запускает обычные
@@ -96,10 +108,10 @@ Rust-тесты и JVM/JNI smoke test и не требует `cargo-llvm-cov`.
   `pull_request_target` и не запускает чужой код с секретами репозитория.
 - Если форматирование, компиляция, тесты или lint не проходят, анализ Sonar не
   запускается; причина видна в предыдущем шаге GitHub Actions.
-- Отчёты отражают Rust workspace-тесты и Android debug JVM-тесты. Android
-  instrumentation-тесты на устройстве и внешний JVM/JNI smoke test в эти
-  отчёты не входят. Покрытие интерфейса, которому нужен Android runtime,
-  может оставаться низким.
+- JVM-тесты Android используют Robolectric и синтетические ключи. Они проверяют
+  контракт Android Keystore и BiometricPrompt, но не подтверждают свойства
+  аппаратного хранилища ключей и работу реального биометрического сенсора.
+  Instrumentation-тесты на устройстве в отчёты покрытия не входят.
 - Порог coverage в Quality Gate не снижен. Импорт отчётов даёт реальное
   измерение, но сам по себе не гарантирует 80% покрытия нового кода: для этого
   могут понадобиться дополнительные тесты.

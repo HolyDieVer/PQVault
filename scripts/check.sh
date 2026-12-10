@@ -9,8 +9,15 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 if [[ "${1:-}" == --coverage ]]; then
     mkdir -p target/sonar
-    cargo llvm-cov --locked --workspace --lcov --output-path target/sonar/rust.lcov
+    source <(cargo llvm-cov show-env --export-prefix)
+    cargo llvm-cov clean --workspace
+    cargo test --locked --workspace
+    bash scripts/jni-smoke.sh
+    cargo llvm-cov report --lcov --output-path target/sonar/rust.lcov
+    if [[ -n "${GITHUB_ENV:-}" ]]; then
+        printf 'LLVM_PROFILE_FILE=%s\n' "$LLVM_PROFILE_FILE" >> "$GITHUB_ENV"
+    fi
 else
     cargo test --locked --workspace
+    bash scripts/jni-smoke.sh
 fi
-bash scripts/jni-smoke.sh

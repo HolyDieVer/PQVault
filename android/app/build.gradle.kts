@@ -1,4 +1,5 @@
 import org.gradle.testing.jacoco.tasks.JacocoReport
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
 plugins {
     alias(libs.plugins.android.application)
@@ -49,11 +50,16 @@ android {
         }
     }
     packaging { jniLibs.useLegacyPackaging = false }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
 tasks.withType<Test>().configureEach {
     jvmArgs("-Djava.library.path=${rootProject.projectDir.parentFile}/target/debug")
     systemProperty("pqvault.projectRoot", rootProject.projectDir.parentFile.absolutePath)
+    extensions.configure<JacocoTaskExtension> {
+        isIncludeNoLocationClasses = true
+        excludes = listOf("jdk.internal.*")
+    }
 }
 
 tasks.register<JacocoReport>("jacocoDebugUnitTestReport") {
@@ -106,4 +112,9 @@ dependencies {
     androidTestImplementation(libs.androidx.test.espresso.intents)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.mockito)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 }
