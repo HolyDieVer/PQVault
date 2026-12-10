@@ -1,3 +1,9 @@
 # This encrypted fixture contains synthetic data and the test-only master key
 # is documented beside it. Keep other .pqv files ignored.
 !legacy-icons-0.3.pqv
+
+# Explicit synthetic KDBX fixtures; keep personal databases ignored.
+!kdbx/test_db_kdbx3_with_attachments.kdbx
+!kdbx/test_db_kdbx41_features.kdbx
+!kdbx/test_db_kdbx4_with_password_argon2id.kdbx
+!kdbx/test_db_with_password.kdbx

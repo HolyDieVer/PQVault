@@ -12,8 +12,33 @@
 /android/.kotlin/
 /android/local.properties
 /android/**/build/
+/android/**/.cxx/
+/android/**/.externalNativeBuild/
 /android/app/src/main/jniLibs/
+
+# Exported app packages, personal vaults and signing keys
+*.apk
+*.aab
+*.apks
+*.idsig
 *.pqv
+*.kdbx
 *.jks
 *.keystore
+
+# Local environment settings; examples can be versioned
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Local editor and OS files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Python bytecode
 __pycache__/
+*.pyc
+*.pyo
