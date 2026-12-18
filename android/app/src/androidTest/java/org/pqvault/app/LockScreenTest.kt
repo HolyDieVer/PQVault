@@ -58,11 +58,15 @@ class LockScreenTest {
     @Test fun backgroundingClearsAnUnsubmittedMasterPassword() {
         val fixture = File(compose.activity.filesDir, "vault.pqv")
         if (!fixture.exists()) {
-            val handle = NativeBridge.create("ui-test-only".toByteArray())
-            try { fixture.writeBytes(NativeBridge.save(handle)) } finally { NativeBridge.close(handle) }
+            val handle = PqcTestVaultNative.create("ui-test-only".toByteArray())
+            try {
+                val bytes = NativeBridge.save(handle)
+                PqcTestVaultNative.installPackage(File(compose.activity.noBackupFilesDir, "pqc"), bytes)
+                fixture.writeBytes(bytes)
+            } finally { NativeBridge.close(handle) }
         }
         compose.activityRule.scenario.recreate()
-        compose.onNodeWithText("Відкрити базу попередньої версії").performClick()
+        compose.onNodeWithText("Відкрити базу у внутрішньому сховищі").performClick()
         compose.onNodeWithText("Майстер-пароль").performTextInput("test-only-unsubmitted")
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)

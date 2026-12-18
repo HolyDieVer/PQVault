@@ -15,8 +15,14 @@ interface BiometricNative {
     fun close(handle: Long)
 }
 internal object JniBiometricNative : BiometricNative {
-    override fun enroll(handle: Long, data: ByteArray, password: ByteArray) = NativeBridge.biometricEnroll(handle, data, password)
-    override fun unlock(data: ByteArray, material: ByteArray) = NativeBridge.biometricUnlock(data, material)
+    override fun enroll(handle: Long, data: ByteArray, password: ByteArray): ByteArray {
+        password.fill(0)
+        throw IllegalStateException("Biometric PQC authorization unavailable")
+    }
+    override fun unlock(data: ByteArray, material: ByteArray): Long {
+        material.fill(0)
+        throw IllegalStateException("Biometric PQC authorization unavailable")
+    }
     override fun close(handle: Long) = NativeBridge.close(handle)
 }
 

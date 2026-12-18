@@ -30,6 +30,7 @@ class ReadOnlyUiTest {
     private class FixtureApplication(context: Context, private val directory: File) : Application() {
         init { attachBaseContext(context) }
         override fun getFilesDir() = directory
+        override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
         override fun checkUriPermission(uri: Uri, pid: Int, uid: Int, modeFlags: Int): Int =
             if (modeFlags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0) PackageManager.PERMISSION_DENIED
             else super.checkUriPermission(uri, pid, uid, modeFlags)
@@ -40,6 +41,7 @@ class ReadOnlyUiTest {
         val directory = File(context.cacheDir, "readonly-ui-${System.nanoTime()}").apply { mkdirs() }
         val uri = Uri.parse("content://org.pqvault.app.test.readonly/vault")
         val beforeFile = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+        PqcTestVaultNative.installPackage(File(directory, "no-backup/pqc"), beforeFile)
         val vm = VaultViewModel(FixtureApplication(context, directory))
         try {
             main { vm.selectDocument(uri, create = false); vm.setForeground(true) }

@@ -27,7 +27,7 @@ import org.robolectric.android.controller.ActivityController
 
 @RunWith(JniRobolectricTestRunner::class)
 @Config(sdk = [33])
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@GraphicsMode(GraphicsMode.Mode.LEGACY)
 class BiometricUiTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val vm = mock(VaultViewModel::class.java)
@@ -47,69 +47,40 @@ class BiometricUiTest {
         compose.runOnUiThread { activity.get().setContent(content = content) }
     }
 
-    @Test fun unlockFingerprintClearsTheMasterInputAndOnlyRunsWhenEnabled() {
+    @Test fun unlockHasNoBiometricActionEvenIfStaleUiFlagsAreTrue() {
         setContent { MaterialTheme {
-            VaultApp(VaultUiState(screen = Screen.Unlock, hasVault = true, canBiometricUnlock = true,
-                canReturnToCurrent = true), vm, {}, {}, {})
+            VaultApp(VaultUiState(screen = Screen.Unlock, hasVault = true, canBiometricUnlock = true), vm, {}, {}, {})
         } }
-        compose.onNode(hasSetTextAction()).performTextInput("Synthetic master")
-        compose.onNodeWithTag("biometric-unlock").performClick()
-        verify(vm).unlockBiometric()
-        compose.onNode(hasSetTextAction()).assert(
+        compose.onNodeWithTag("biometric-unlock").assertDoesNotExist()
+        compose.onNodeWithTag("pqc-vault-controls").assertExists()
+        compose.onNodeWithTag("pqc-master-password").performTextInput("Synthetic master")
+        compose.onNodeWithText("Розблокувати").performScrollTo().performClick()
+        val input = mockingDetails(vm).invocations.single { it.method.name == "unlock" }.arguments[0] as ByteArray
+        assertEquals("Synthetic master", input.toString(Charsets.UTF_8)); input.fill(0)
+        compose.onNodeWithTag("pqc-master-password").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
-        compose.onNodeWithText("Повернутися до поточної бази").performClick()
-        verify(vm).returnToCurrent()
-    }
-
-    @Test fun compactUnlockLayoutDisablesTheFingerprintDuringAnOperation() {
-        setContent { MaterialTheme { Box(Modifier.fillMaxWidth().height(280.dp)) {
-            VaultApp(VaultUiState(screen = Screen.Unlock, hasVault = true, busy = true,
-                canBiometricUnlock = true), vm, {}, {}, {})
-        } } }
-        compose.onNodeWithTag("biometric-unlock").assertIsNotEnabled()
         verify(vm, never()).unlockBiometric()
     }
 
-    @Test fun settingsControlsReflectAvailabilityAndSubmitOnlyAFreshMaster() {
+    @Test fun settingsExposeGraceButNoOldBiometricActions() {
         setContent { MaterialTheme {
-            BiometricSettings(VaultUiState(biometricAvailable = true, biometricEnabled = true,
-                biometricSettingsOpen = true), vm)
+            VaultApp(VaultUiState(screen = Screen.Settings, biometricAvailable = true, biometricEnabled = true), vm, {}, {}, {})
         } }
-        compose.onNodeWithText("Продовжити").assertIsNotEnabled()
-        compose.onNodeWithTag("biometric-master").performTextInput("Synthetic fresh master")
-        compose.onNodeWithText("Продовжити").performClick()
-        val captured = mockingDetails(vm).invocations.single { it.method.name == "enrollBiometric" }.arguments[0] as ByteArray
-        assertEquals("Synthetic fresh master", captured.toString(Charsets.UTF_8))
-        captured.fill(0)
-        compose.onNodeWithTag("biometric-master").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
-        compose.onNodeWithText("Скасувати").performClick()
-        verify(vm).closeBiometricSettings()
-    }
-
-    @Test fun unavailableAndBusyBiometricsShowTheReasonAndDisableActions() {
-        setContent { MaterialTheme {
-            BiometricSettings(VaultUiState(biometricAvailable = false, biometricEnabled = true, busy = true), vm)
-        } }
-        compose.onNodeWithText("Потрібні Android 11+ і біометрія телефона.").assertExists()
-        compose.onNodeWithTag("biometric-settings").assertIsNotEnabled()
-        compose.onNodeWithTag("biometric-disable").assertIsNotEnabled()
-    }
-
-    @Test fun enabledSettingsButtonsInvokeEnrollmentAndRemoval() {
-        setContent { MaterialTheme {
-            BiometricSettings(VaultUiState(biometricAvailable = true, biometricEnabled = true), vm)
-        } }
-        compose.onNodeWithTag("biometric-settings").performClick()
-        compose.onNodeWithTag("biometric-disable").performClick()
-        verify(vm).openBiometricSettings(); verify(vm).disableBiometric()
-    }
-
-    @Test fun settingsScreenIncludesBiometricAndAutoLockControls() {
-        setContent { MaterialTheme {
-            VaultApp(VaultUiState(screen = Screen.Settings, biometricAvailable = true), vm, {}, {}, {})
-        } }
-        compose.onNodeWithTag("biometric-settings").assertExists()
+        compose.onNodeWithTag("biometric-settings").assertDoesNotExist()
+        compose.onNodeWithTag("biometric-disable").assertDoesNotExist()
         compose.onNodeWithTag("auto-lock-seconds").assertExists()
+    }
+
+    @Test fun creationPromptsForFreshRepeatedMasterAfterPackagePreparation() {
+        setContent { MaterialTheme {
+            VaultApp(VaultUiState(screen = Screen.Unlock, pqcKeysPendingVerification = true), vm, {}, {}, {})
+        } }
+        compose.onNodeWithText("Повторіть майстер-пароль").assertExists()
+        compose.onNodeWithTag("pqc-master-password").performTextInput("Synthetic repeated master")
+        compose.onNodeWithText("Перевірити ключ і створити базу").performScrollTo().performClick()
+        val input = mockingDetails(vm).invocations.single { it.method.name == "verifyPqcKeys" }.arguments[0] as ByteArray
+        assertEquals("Synthetic repeated master", input.toString(Charsets.UTF_8)); input.fill(0)
+        compose.onNodeWithTag("pqc-master-password").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
     }
 }

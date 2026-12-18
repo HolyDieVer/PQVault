@@ -21,14 +21,14 @@ class VaultRecoveryTest {
     }
     private fun location(file: File, writable: Boolean = true) = VaultLocation(file.path, file.name, writable)
     private fun encrypted(title: String): ByteArray {
-        val handle = NativeBridge.create("backup-test-only".toByteArray())
+        val handle = PqcTestVaultNative.create("backup-test-only".toByteArray())
         try {
             NativeBridge.upsert(handle, """{"id":"11111111-1111-4111-8111-111111111111","title":"$title","username":"","password":"synthetic-secret","url":"","notes":"","category":null,"created_at":1,"modified_at":1}""")
             return NativeBridge.save(handle)
         } finally { NativeBridge.close(handle) }
     }
     private fun reopen(bytes: ByteArray): String {
-        val handle = NativeBridge.unlock(bytes, "backup-test-only".toByteArray())
+        val handle = PqcTestVaultNative.unlock(bytes, "backup-test-only".toByteArray())
         try { return NativeBridge.snapshot(handle) } finally { NativeBridge.close(handle) }
     }
 
@@ -49,9 +49,9 @@ class VaultRecoveryTest {
         assertArrayEquals(first, target.readBytes())
         assertTrue(reopen(target.readBytes()).contains("Captured"))
         assertFalse(reopen(target.readBytes()).contains("Later"))
-        assertThrows(Exception::class.java) { NativeBridge.unlock(target.readBytes(), "wrong-test-only".toByteArray()) }
+        assertThrows(Exception::class.java) { PqcTestVaultNative.unlock(target.readBytes(), "wrong-test-only".toByteArray()) }
         val damaged = target.readBytes().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
-        assertThrows(Exception::class.java) { NativeBridge.unlock(damaged, "backup-test-only".toByteArray()) }
+        assertThrows(Exception::class.java) { PqcTestVaultNative.unlock(damaged, "backup-test-only".toByteArray()) }
         assertArrayEquals(later, original.readBytes())
     }
 

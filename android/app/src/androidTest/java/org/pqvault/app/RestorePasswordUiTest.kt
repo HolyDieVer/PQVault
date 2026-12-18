@@ -28,15 +28,17 @@ class RestorePasswordUiTest {
     private class FixtureApplication(context: Context, private val directory: File) : Application() {
         init { attachBaseContext(context) }
         override fun getFilesDir() = directory
+        override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
     }
     private fun main(action: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(action)
 
     @Test fun returningFromACandidateClearsUnsubmittedMasterInput() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val directory = File(context.cacheDir, "restore-input-${System.nanoTime()}").apply { mkdirs() }
-        val native = NativeBridge.create("original-test-only".toByteArray())
-        try { File(directory, "vault.pqv").writeBytes(NativeBridge.save(native)) }
+        val native = PqcTestVaultNative.create("original-test-only".toByteArray())
+        try { PqcTestVaultNative.writeFixture(directory, NativeBridge.save(native)) }
         finally { NativeBridge.close(native) }
+        PqcTestVaultNative.installPackage(File(directory, "no-backup/pqc"), PqcTestVaultNative.readOnlyBytes)
         val vm = VaultViewModel(FixtureApplication(context, directory))
         try {
             main { vm.selectLegacy(); vm.unlock("original-test-only".toByteArray()) }
@@ -50,7 +52,7 @@ class RestorePasswordUiTest {
             compose.onNode(hasSetTextAction()).performTextInput("unsubmitted-test-only")
             assertTrue(compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isNotEmpty())
             compose.onNodeWithText("Повернутися до поточної бази").performScrollTo().performClick()
-            compose.onNodeWithText("База попередньої версії").assertExists()
+            compose.onNodeWithText("База у внутрішньому сховищі").assertExists()
             assertEquals("", compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             compose.onNodeWithText("Розблокувати").assertIsNotEnabled()
         } finally { main { vm.lock() }; directory.deleteRecursively() }

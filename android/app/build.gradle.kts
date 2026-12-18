@@ -21,8 +21,8 @@ android {
         applicationId = "org.pqvault.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.6.4-biometric-fix-prototype"
+        versionCode = 12
+        versionName = "0.7.0-pqc-prototype"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -51,10 +51,17 @@ android {
     }
     packaging { jniLibs.useLegacyPackaging = false }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    sourceSets {
+        getByName("test").java.srcDir("src/sharedTest/java")
+        getByName("androidTest").java.srcDir("src/sharedTest/java")
+    }
 }
 
+// Host JVM tests may select the optimized build of the same reviewed Rust/JNI.
+val nativeLibraryDir = providers.gradleProperty("pqvault.nativeLibraryDir")
+    .getOrElse("${rootProject.projectDir.parentFile}/target/debug")
 tasks.withType<Test>().configureEach {
-    jvmArgs("-Djava.library.path=${rootProject.projectDir.parentFile}/target/debug")
+    jvmArgs("-Djava.library.path=$nativeLibraryDir")
     systemProperty("pqvault.projectRoot", rootProject.projectDir.parentFile.absolutePath)
     extensions.configure<JacocoTaskExtension> {
         isIncludeNoLocationClasses = true

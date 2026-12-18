@@ -382,7 +382,7 @@ class BiometricUnlockTest {
         for (boundary in listOf("source", "epoch", "background", "manual-lock", "rotation")) {
             val f = Fixture()
             try {
-                val leases = NativeSessionLease()
+                val leases = NativeSessionLease { }
                 val epoch = leases.epoch(); assertTrue(leases.register(3, epoch))
                 val expected = VaultLocation("content://vault/1", "Test.pqv")
                 var source = expected; var foreground = true
@@ -404,50 +404,6 @@ class BiometricUnlockTest {
                 assertEquals(1, f.keys.deleted.size)
                 assertEquals(0, f.native.opens)
             } finally { f.clean() }
-        }
-    }
-
-    @Test fun actualJniMasterProofEncryptedSlotAndNativeReopenConsumeOriginalMaterialArrays() {
-        val directory = Files.createTempDirectory("pqvault-biometric-jni-").toFile()
-        val slots = BiometricSlotStorage(directory); val keys = Keys()
-        val master = "biometric-controller-test-only"
-        var handle = NativeBridge.create(master.toByteArray())
-        var reopened = 0L
-        var exported: ByteArray? = null; var decrypted: ByteArray? = null
-        val native = object : BiometricNative {
-            override fun enroll(handle: Long, data: ByteArray, password: ByteArray): ByteArray =
-                NativeBridge.biometricEnroll(handle, data, password).also { exported = it }
-            override fun unlock(data: ByteArray, material: ByteArray): Long {
-                decrypted = material
-                return NativeBridge.biometricUnlock(data, material)
-            }
-            override fun close(handle: Long) = NativeBridge.close(handle)
-        }
-        val controller = BiometricUnlock(slots, keys, native)
-        try {
-            val data = NativeBridge.save(handle)
-            val wrong = byteArrayOf(9); val rejectedRequest = controller.begin("jni-fixture", wrong) { true }
-            rejected { controller.prepareEnrollment(rejectedRequest, handle, data) }
-            controller.finish(rejectedRequest)
-            assertArrayEquals(byteArrayOf(0), wrong); assertEquals(0, keys.creates)
-            val password = master.toByteArray(); val enrollment = controller.begin("jni-fixture", password) { true }
-            val encrypt = controller.prepareEnrollment(enrollment, handle, data)
-            assertTrue(password.all { it == 0.toByte() }); assertEquals(96, exported!!.size)
-            assertTrue(controller.completeEnrollment(enrollment, encrypt)); controller.finish(enrollment)
-            assertTrue(exported!!.all { it == 0.toByte() })
-            NativeBridge.close(handle); handle = 0
-            val request = controller.begin("jni-fixture") { true }
-            val cipher = controller.prepareUnlock(request, data)
-            reopened = controller.completeUnlock(request, cipher)
-            assertTrue(reopened > 0)
-            assertTrue(NativeBridge.snapshot(reopened).contains("categories"))
-            assertTrue(decrypted!!.all { it == 0.toByte() })
-            controller.finish(request)
-        } finally {
-            controller.cancel()
-            if (handle > 0) NativeBridge.close(handle)
-            if (reopened > 0) NativeBridge.close(reopened)
-            directory.deleteRecursively()
         }
     }
 

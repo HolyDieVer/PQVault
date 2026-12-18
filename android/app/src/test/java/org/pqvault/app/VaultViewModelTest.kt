@@ -17,11 +17,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import java.io.File
 import java.nio.file.Files
-import java.util.concurrent.Executor
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(JniRobolectricTestRunner::class)
@@ -33,30 +29,9 @@ class VaultViewModelTest {
     private lateinit var directory: File
     private lateinit var application: Application
     private lateinit var vm: VaultViewModel
-    private lateinit var slots: BiometricSlotStorage
     private val owner = Any()
-    private val keys = Keys()
     private val prompt = Prompt()
-    private var available = true
 
-    private class Keys : BiometricKeys {
-        private val values = mutableMapOf<String, SecretKey>()
-        var next = 0
-        var failCreate = false
-        override fun create(): BiometricEncryption {
-            check(!failCreate) { "Synthetic provider failure" }
-            val id = ByteArray(16) { (++next).toByte() }
-            val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-            values[BiometricSlot.keyHex(id)] = key
-            return BiometricEncryption(id, Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) })
-        }
-        override fun decrypt(slot: BiometricSlot): Cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(Cipher.DECRYPT_MODE, values.getValue(BiometricSlot.keyHex(slot.keyId)), GCMParameterSpec(128, slot.iv))
-        }
-        override fun delete(id: ByteArray) {
-            values.remove(BiometricSlot.keyHex(id))
-        }
-    }
     private class Prompt : BiometricPromptAdapter {
         var cipher: Cipher? = null
         var current: (() -> Boolean)? = null
@@ -80,10 +55,9 @@ class VaultViewModelTest {
             override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
         }
         application.getSharedPreferences("appearance", 0).edit().clear().commit()
-        slots = BiometricSlotStorage(File(application.noBackupFilesDir, "biometric"))
         vm = VaultViewModel(application, ioDispatcher = dispatcher,
-            biometricFactory = { BiometricUnlock(BiometricSlotStorage(it), keys, JniBiometricNative, Executor { task -> task.run() }) },
-            biometricAvailability = { available })
+            biometricFactory = { error("Old biometric factory must not run") },
+            biometricAvailability = { true })
         vm.attachBiometricPrompt(owner, prompt)
         vm.onForeground(owner)
         scheduler.runCurrent()
@@ -96,144 +70,31 @@ class VaultViewModelTest {
     }
     private fun password() = "viewmodel-synthetic-master".toByteArray()
     private fun open() {
-        val handle = NativeBridge.create(password())
-        try { File(directory, "vault.pqv").writeBytes(NativeBridge.save(handle)) }
+        val handle = PqcTestVaultNative.create(password())
+        try {
+            val bytes = NativeBridge.save(handle)
+            PqcTestVaultNative.installPackage(File(application.noBackupFilesDir, "pqc"), bytes)
+            File(directory, "vault.pqv").writeBytes(bytes)
+        }
         finally { NativeBridge.close(handle) }
         vm.selectLegacy(); vm.unlock(password()); scheduler.runCurrent()
         assertEquals(Screen.Entries, vm.ui.value.screen)
         assertFalse(vm.ui.value.busy)
     }
-    private fun enroll() {
-        vm.openBiometricSettings()
-        assertTrue(vm.ui.value.biometricSettingsOpen)
-        val password = password()
-        vm.enrollBiometric(password); scheduler.runCurrent()
-        assertTrue(password.all { it == 0.toByte() })
-        assertTrue(vm.ui.value.busy)
-        assertTrue(prompt.current!!())
-        prompt.succeed(); scheduler.runCurrent()
-        assertFalse(vm.ui.value.busy)
-        assertTrue(vm.ui.value.biometricEnabled)
-        assertNotNull(slots.read("pqvault:legacy"))
-    }
-
-    @Test fun enrollmentUnlockAndDisableUseTheOriginalCipherAndRetainPasswordRecovery() {
-        open(); enroll()
-        vm.lock(); scheduler.runCurrent()
-        assertTrue(vm.ui.value.canBiometricUnlock)
-        vm.unlockBiometric(); scheduler.runCurrent()
-        prompt.succeed(); scheduler.runCurrent()
-        assertEquals(Screen.Entries, vm.ui.value.screen)
-        assertTrue(vm.ui.value.canBiometricUnlock)
-        assertNull(vm.ui.value.error)
-        vm.disableBiometric(); scheduler.runCurrent()
-        assertFalse(vm.ui.value.biometricEnabled)
-        assertNull(slots.read("pqvault:legacy"))
-        vm.lock(); vm.unlock(password()); scheduler.runCurrent()
-        assertEquals(Screen.Entries, vm.ui.value.screen)
-    }
-
-    @Test fun wrongMasterAndProviderFailureNeverPublishABiometricSlot() {
+    @Test fun biometricActionsRemainUnavailableEvenWithAStrongDeviceAndOldSlots() {
         open()
-        vm.enrollBiometric("wrong-synthetic-master".toByteArray()); scheduler.runCurrent()
-        assertFalse(vm.ui.value.busy)
-        assertNotNull(vm.ui.value.error)
-        assertNull(slots.read("pqvault:legacy"))
-        keys.failCreate = true
-        vm.enrollBiometric(password()); scheduler.runCurrent()
-        assertNotNull(vm.ui.value.error)
-        assertFalse(vm.ui.value.busy)
-        assertNull(slots.read("pqvault:legacy"))
-    }
-
-    @Test fun mismatchedCipherAndCancelledPromptNeverPublishOrUnlock() {
-        open()
-        vm.enrollBiometric(password()); scheduler.runCurrent()
-        prompt.succeed(null); scheduler.runCurrent()
-        assertNotNull(vm.ui.value.error)
-        assertNull(slots.read("pqvault:legacy"))
-        vm.enrollBiometric(password()); scheduler.runCurrent()
-        prompt.error!!(BiometricFailure.prompt(5)); scheduler.runCurrent()
-        assertFalse(vm.ui.value.busy)
-        assertNull(vm.ui.value.error) // User cancellation is intentionally silent.
-        enroll(); vm.lock(); scheduler.runCurrent()
-        vm.unlockBiometric(); scheduler.runCurrent()
-        prompt.succeed(null); scheduler.runCurrent()
-        assertEquals(Screen.Unlock, vm.ui.value.screen)
-        assertNotNull(vm.ui.value.error)
-    }
-
-    @Test fun backgroundAndOwnerReplacementRejectLateCallbacksAndWipeMaster() {
-        open()
-        vm.enrollBiometric(password()); scheduler.runCurrent()
-        val callback = prompt.result!!
-        val cipher = prompt.cipher
-        val current = prompt.current!!
-        vm.onBackground(owner, immediately = true); scheduler.runCurrent()
-        assertFalse(current())
-        callback(cipher); scheduler.runCurrent()
-        assertEquals(Screen.Unlock, vm.ui.value.screen)
-        assertFalse(vm.ui.value.biometricEnabled)
-        val blocked = password()
-        vm.enrollBiometric(blocked)
-        assertTrue(blocked.all { it == 0.toByte() })
-        vm.onForeground(owner); vm.unlock(password()); scheduler.runCurrent()
-        vm.enrollBiometric(password()); scheduler.runCurrent()
-        val late = prompt.result!!
-        vm.attachBiometricPrompt(Any(), Prompt())
-        late(prompt.cipher); scheduler.runCurrent()
-        assertFalse(vm.ui.value.biometricEnabled)
-        vm.detachBiometricPrompt(owner)
-        assertTrue(prompt.cancellations > 0)
-    }
-
-    @Test fun lockedUnavailableBusyAndDetachedStatesRejectBiometricRequests() {
-        vm.unlockBiometric(); vm.disableBiometric(); vm.openBiometricSettings()
-        val locked = password(); vm.enrollBiometric(locked)
-        assertTrue(locked.all { it == 0.toByte() })
-        assertFalse(vm.ui.value.biometricSettingsOpen)
-        open()
-        available = false; vm.onForeground(owner); scheduler.runCurrent()
-        val unavailable = password(); vm.enrollBiometric(unavailable)
-        assertTrue(unavailable.all { it == 0.toByte() })
-        available = true; vm.onForeground(owner); scheduler.runCurrent()
-        vm.enrollBiometric(password())
-        val busy = password(); vm.enrollBiometric(busy)
-        assertTrue(busy.all { it == 0.toByte() })
-        vm.disableBiometric(); vm.openBiometricSettings()
+        val input = password()
+        vm.openBiometricSettings(); vm.enrollBiometric(input); vm.unlockBiometric(); vm.disableBiometric()
         scheduler.runCurrent()
-        vm.detachBiometricPrompt(owner)
-        val detached = password(); vm.enrollBiometric(detached)
-        assertTrue(detached.all { it == 0.toByte() })
-        assertFalse(vm.ui.value.busy)
-    }
-
-    @Test fun missingAndCorruptSlotsKeepThePasswordUnlockPathAvailable() {
-        open(); vm.lock(); scheduler.runCurrent()
-        vm.unlockBiometric(); scheduler.runCurrent()
-        assertNotNull(vm.ui.value.error)
-        vm.unlock(password()); scheduler.runCurrent(); enroll()
-        val slot = slots.read("pqvault:legacy")!!.encode()
-        slot[slot.lastIndex] = (slot.last().toInt() xor 1).toByte()
-        slots.commit("pqvault:legacy", slots.stage("pqvault:legacy", slot))
-        vm.lock(); scheduler.runCurrent(); vm.unlockBiometric(); scheduler.runCurrent()
-        prompt.succeed(); scheduler.runCurrent()
-        assertNotNull(vm.ui.value.error)
+        assertTrue(input.all { it == 0.toByte() })
+        assertFalse(vm.ui.value.biometricAvailable)
+        assertFalse(vm.ui.value.biometricSettingsOpen)
+        assertFalse(vm.ui.value.biometricEnabled)
+        assertNull(prompt.result)
+        vm.lock(); vm.unlockBiometric(); scheduler.runCurrent()
         assertEquals(Screen.Unlock, vm.ui.value.screen)
         vm.unlock(password()); scheduler.runCurrent()
         assertEquals(Screen.Entries, vm.ui.value.screen)
-    }
-
-    @Test fun foregroundRefreshHandlesAnEpochChangeAndBackgroundDuringAvailabilityLookup() {
-        vm.onForeground(owner)
-        vm.selectLegacy()
-        scheduler.runCurrent()
-        assertTrue(vm.ui.value.biometricAvailable)
-        available = false
-        vm.onForeground(owner); vm.onBackground(owner); scheduler.runCurrent()
-        assertTrue(vm.ui.value.biometricAvailable)
-        vm.onForeground(owner); scheduler.runCurrent()
-        assertFalse(vm.ui.value.biometricAvailable)
     }
 
     @Test fun entryAndGroupMutationsPersistAndGeneratorSecretsAreWipedOnLock() {

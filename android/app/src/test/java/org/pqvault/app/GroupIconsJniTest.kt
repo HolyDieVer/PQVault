@@ -7,14 +7,14 @@ import java.io.File
 class GroupIconsJniTest {
     @Test fun chosenEntryIconAndMembershipSurviveEncryptedReopen() {
         val password = "group-jvm-synthetic-master".toByteArray()
-        val handle = NativeBridge.create(password.copyOf())
+        val handle = PqcTestVaultNative.create(password.copyOf())
         var reopened = 0L
         try {
             val group = NativeBridge.addCategory(handle, "Тестова група")
             NativeBridge.upsert(handle, """{"id":"99999999-9999-4999-8999-999999999999","title":"Synthetic icon","username":"","password":"test-only","url":"","notes":"","category":"$group","icon_id":"steam","created_at":1,"modified_at":1}""")
             val encrypted = NativeBridge.save(handle)
             assertFalse(encrypted.toString(Charsets.UTF_8).contains("Synthetic icon"))
-            reopened = NativeBridge.unlock(encrypted, password.copyOf())
+            reopened = PqcTestVaultNative.unlock(encrypted, password.copyOf())
             val snapshot = NativeBridge.snapshot(reopened)
             assertTrue(snapshot.contains("\"icon_id\":\"steam\""))
             assertEquals("key", VaultIconIds.resolve("steam"))
@@ -28,7 +28,7 @@ class GroupIconsJniTest {
     }
     @Test fun groupRenameAndIconChangeRetainEntriesAndIdsAcrossSave() {
         val master = "group-edit-synthetic-master".toByteArray()
-        val handle = NativeBridge.create(master.copyOf())
+        val handle = PqcTestVaultNative.create(master.copyOf())
         var reopened = 0L
         val group = "11111111-1111-4111-8111-111111111111"
         val id = "22222222-2222-4222-8222-222222222222"
@@ -38,7 +38,7 @@ class GroupIconsJniTest {
                 """{"id":"$id","title":"Synthetic member","username":"","password":"test-only","url":"","notes":"","category":$category,"icon_id":"discord","created_at":1,"modified_at":1}""")
             saveEntry("\"$group\"")
             NativeBridge.upsertCategory(handle, """{"id":"$group","name":"After","icon_id":"gamepad"}""")
-            reopened = NativeBridge.unlock(NativeBridge.save(handle), master.copyOf())
+            reopened = PqcTestVaultNative.unlock(NativeBridge.save(handle), master.copyOf())
             val snapshot = NativeBridge.snapshot(reopened)
             assertTrue(snapshot.contains("\"id\":\"$id\""))
             assertTrue(snapshot.contains("\"category\":\"$group\""))
@@ -55,22 +55,16 @@ class GroupIconsJniTest {
         }
     }
 
-    @Test fun actualPreIconEncryptedFileOpensWithEntryAndGroupDefaults() {
+    @Test fun previousDevelopmentFormatIsRejected() {
         val root = File(requireNotNull(System.getProperty("pqvault.projectRoot")))
         val bytes = root.resolve("tests/fixtures/legacy-icons-0.3.pqv").readBytes()
-        val master = "legacy-test-only".toByteArray()
-        val handle = NativeBridge.unlock(bytes, master)
-        try {
-            val snapshot = NativeBridge.snapshot(handle)
-            assertTrue(snapshot.contains("\"icon_id\":\"key\""))
-            assertTrue(snapshot.contains("\"icon_id\":\"folder\""))
-            assertTrue(snapshot.contains("Synthetic account"))
-            assertFalse(snapshot.contains("fixture password"))
-        } finally { NativeBridge.close(handle); master.fill(0) }
+        assertThrows(IllegalArgumentException::class.java) {
+            PqcTestVaultNative.unlock(bytes, "legacy-test-only".toByteArray())
+        }
     }
 
     @Test fun unknownIconsAreRetainedButRenderedWithDefaultsAndClosedHandleRejectsChanges() {
-        val handle = NativeBridge.create("unknown-icon-test-master".toByteArray())
+        val handle = PqcTestVaultNative.create("unknown-icon-test-master".toByteArray())
         val group = "44444444-4444-4444-8444-444444444444"
         NativeBridge.upsertCategory(handle, """{"id":"$group","name":"Future","icon_id":"future-brand"}""")
         assertTrue(NativeBridge.snapshot(handle).contains("future-brand"))

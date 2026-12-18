@@ -18,7 +18,7 @@ class AndroidDocumentIo(private val application: Application) : DocumentIo {
 
     fun legacyLocation(): VaultLocation? =
         if (legacy.baseFile.exists() || File(legacy.baseFile.path + ".bak").exists())
-            VaultLocation(LEGACY, "База попередньої версії") else null
+            VaultLocation(LEGACY, "База у внутрішньому сховищі") else null
 
     fun location(uri: Uri): VaultLocation {
         require(uri.scheme == "content") { "Use Android document selection" }

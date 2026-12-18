@@ -2,9 +2,7 @@ package org.pqvault.app
 
 import android.app.Application
 import android.net.Uri
-import android.os.Build
 import android.os.SystemClock
-import android.util.Log
 import android.widget.Toast
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
@@ -65,6 +63,8 @@ data class VaultUiState(
     val generatorError: String? = null,
     val darkTheme: Boolean? = null,
     val autoLockSeconds: Int = AutoLockSettings.DEFAULT_SECONDS,
+    val pqcKeyReady: Boolean = false,
+    val pqcKeysPendingVerification: Boolean = false,
     val biometricAvailable: Boolean = false,
     val biometricEnabled: Boolean = false,
     val canBiometricUnlock: Boolean = false,
@@ -76,13 +76,9 @@ class VaultViewModel @JvmOverloads constructor(
     private val passwordNative: PasswordNative = JniPasswordNative,
     private val persistenceNative: VaultPersistenceNative = jniVaultPersistenceNative,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val biometricFactory: (File) -> BiometricUnlock? = { directory ->
-        if (Build.VERSION.SDK_INT >= 30) BiometricUnlock(BiometricSlotStorage(directory), BiometricKeystore(), JniBiometricNative)
-        else null
-    },
-    private val biometricAvailability: (Application) -> Boolean = { app ->
-        Build.VERSION.SDK_INT >= 30 && BiometricKeystore.available(app)
-    },
+    private val biometricFactory: (File) -> BiometricUnlock? = { null },
+    private val biometricAvailability: (Application) -> Boolean = { false },
+    private val pqcNative: PqcVaultNative = jniPqcVaultNative,
 ) : AndroidViewModel(application) {
     private val documents = AndroidDocumentIo(application)
     private val files = VaultFileStorage(documents, File(application.filesDir, "vault-recovery"))
@@ -90,13 +86,15 @@ class VaultViewModel @JvmOverloads constructor(
     @Volatile private var candidate: VaultLocation? = null
     @Volatile private var newDocument = false
     private val preferences = application.getSharedPreferences("appearance", 0)
-    private val leases = NativeSessionLease()
-    @Volatile private var strongBiometricReady = false
-    private val biometricSlots = BiometricSlotStorage(File(application.noBackupFilesDir, "biometric"))
-    private val biometric: BiometricUnlock? = biometricFactory(File(application.noBackupFilesDir, "biometric"))
-    private var biometricPrompt: BiometricPromptAdapter? = null
-    private var biometricPromptOwner: Any? = null
-    private var biometricRequest: BiometricUnlock.Request? = null
+    private val cleanupJob = SupervisorJob()
+    private val cleanupScope = CoroutineScope(ioDispatcher + cleanupJob)
+    private val leases = NativeSessionLease(::enqueueKeyClose)
+    private val keyStorage = PqcKeyStorage(File(application.noBackupFilesDir, "pqc"))
+    private class PendingPqcKeys(val encrypted: ByteArray, val fingerprints: ByteArray, val epoch: Long) {
+        @Volatile var persisted = false
+        fun clear() { encrypted.fill(0); fingerprints.fill(0) }
+    }
+    @Volatile private var pendingPqcKeys: PendingPqcKeys? = null
     private val saver = VaultSessionSaver(leases, persistenceNative)
     private val revealGeneration = AtomicLong(0)
     private val entryCopy = SecretBuffer()
@@ -112,8 +110,6 @@ class VaultViewModel @JvmOverloads constructor(
         autoLockJob = viewModelScope.launch { delay(milliseconds); action() }
     }, ::lock)
     private val operation = Mutex()
-    private val cleanupJob = SupervisorJob()
-    private val cleanupScope = CoroutineScope(ioDispatcher + cleanupJob)
     private val state = MutableStateFlow(lockedState())
     val ui = state.asStateFlow()
 
@@ -126,10 +122,8 @@ class VaultViewModel @JvmOverloads constructor(
         hasRecovery = (candidate ?: location)?.let(files::hasRecovery) ?: false,
         canReturnToCurrent = location != null && candidate != null,
         inputRevision = leases.epoch(),
-        biometricAvailable = strongBiometricAvailable(),
-        biometricEnabled = (candidate ?: location)?.let { biometricSlots.exists(it.id) } == true,
-        canBiometricUnlock = !newDocument && strongBiometricAvailable() &&
-            (candidate ?: location)?.let { biometricSlots.exists(it.id) } == true,
+        pqcKeyReady = pendingPqcKeys?.let { it.epoch == leases.epoch() && it.persisted } == true,
+        pqcKeysPendingVerification = pendingPqcKeys?.let { it.epoch == leases.epoch() } == true,
         darkTheme = when (preferences.getString("theme", "system")) {
             "dark" -> true; "light" -> false; else -> null
         },
@@ -138,173 +132,23 @@ class VaultViewModel @JvmOverloads constructor(
         }.getOrDefault(AutoLockSettings.DEFAULT_SECONDS))
     )
 
-    private fun strongBiometricAvailable() = strongBiometricReady
-
-    private fun refreshBiometricAvailability() {
-        if (Build.VERSION.SDK_INT < 30) return
-        val epoch = leases.epoch()
-        viewModelScope.launch {
-            val available = withContext(ioDispatcher) { biometricAvailability(getApplication()) }
-            if (backgrounded || !lifecycleOwners.isActive()) return@launch
-            if (leases.epoch() != epoch) {
-                // A foreground file selection/lock can invalidate the first query.
-                // Refresh its new epoch so first-use availability does not stay unknown.
-                refreshBiometricAvailability()
-                return@launch
-            }
-            strongBiometricReady = available
-            state.value = state.value.copy(biometricAvailable = available,
-                canBiometricUnlock = !newDocument && available && (candidate ?: location)?.let { biometricSlots.exists(it.id) } == true)
-        }
+    private fun enqueueKeyClose(key: Long) {
+        cleanupScope.launch { runCatching { pqcNative.pqcCloseKeys(key) } }
     }
 
-    fun attachBiometricPrompt(owner: Any, prompt: BiometricPromptAdapter) {
-        if (biometricPromptOwner !== owner) cancelBiometric()
-        biometricPromptOwner = owner; biometricPrompt = prompt
-    }
+    // The v1 KEK slot cannot authorize PQC keys. Keep old callers fail-closed.
+    fun attachBiometricPrompt(owner: Any, prompt: BiometricPromptAdapter) { prompt.cancel() }
+    fun detachBiometricPrompt(owner: Any) = Unit
+    fun openBiometricSettings() = Unit
+    fun closeBiometricSettings() = Unit
+    fun cancelBiometric() = Unit
+    fun enrollBiometric(password: ByteArray) { password.fill(0) }
+    fun unlockBiometric() = Unit
+    fun disableBiometric() = Unit
 
-    fun detachBiometricPrompt(owner: Any) {
-        if (biometricPromptOwner !== owner) return
-        cancelBiometric()
-        biometricPrompt = null; biometricPromptOwner = null
-    }
-
-    fun openBiometricSettings() {
-        if (!backgrounded && !state.value.busy && leases.current() > 0 && strongBiometricAvailable())
-            state.value = state.value.copy(biometricSettingsOpen = true, error = null)
-    }
-
-    fun closeBiometricSettings() { state.value = state.value.copy(biometricSettingsOpen = false) }
-
-    private fun invalidateBiometric(): BiometricPromptAdapter? {
-        val pending = biometricRequest
-        biometricRequest = null
-        biometric?.cancel()
-        if (pending != null) state.value = state.value.copy(busy = false, biometricSettingsOpen = false)
-        return biometricPrompt
-    }
-
-    fun cancelBiometric() { invalidateBiometric()?.cancel() }
-
-    fun enrollBiometric(password: ByteArray) = startBiometric(password)
-    fun unlockBiometric() = startBiometric(null)
-
-    private fun startBiometric(password: ByteArray?) {
-        val controller = biometric
-        val prompt = biometricPrompt
-        val enrolling = password != null
-        val current = leases.current()
-        val source = if (enrolling) location else candidate ?: location
-        if (controller == null || prompt == null || source == null || backgrounded || state.value.busy ||
-            !strongBiometricAvailable() || newDocument || (enrolling && (current <= 0 || candidate != null)) ||
-            (!enrolling && current != 0L)) { password?.fill(0); return }
-        val epoch = if (password != null) leases.beginPassword(password) else leases.epoch()
-        val request = try {
-            controller.begin(source.id, password) {
-                !backgrounded && leases.epoch() == epoch && leases.current() == current &&
-                    (if (enrolling) location === source && candidate == null else (candidate ?: location) === source)
-            }
-        } catch (error: Exception) {
-            if (password != null) leases.finishPassword(password)
-            val failure = BiometricFailure.at(BiometricStage.FileRead, error)
-            Log.w("PQVaultBiometric", AndroidBiometricDiagnostics.format(failure, enrolling))
-            state.value = state.value.copy(error = failure.userMessage(enrolling))
-            return
-        }
-        biometricRequest = request
-        state.value = state.value.copy(busy = true, error = null, notice = null, biometricSettingsOpen = false)
-        viewModelScope.launch {
-            try {
-                val cipher = withContext(ioDispatcher) {
-                    operation.withLock {
-                        check(controller.accept(request) {})
-                        val data = if (enrolling) files.readForBiometricEnrollment(source) else files.open(source)
-                        check(controller.accept(request) {})
-                        if (enrolling) controller.prepareEnrollment(request, current, data)
-                        else controller.prepareUnlock(request, data)
-                    }
-                }
-                if (controller.accept(request) {}) {
-                    request.stage = BiometricStage.Prompt
-                    prompt.authenticate(cipher, enrolling, isCurrent = { controller.accept(request) {} },
-                        onResult = { returned -> completeBiometric(request, source, epoch, enrolling, returned) },
-                        onError = { failure -> biometricFailed(request, epoch, failure) })
-                } else finishBiometric(request)
-            } catch (error: Exception) { biometricFailed(request, epoch, error) }
-            finally { if (password != null) leases.finishPassword(password) }
-        }
-    }
-
-    private fun completeBiometric(request: BiometricUnlock.Request, source: VaultLocation, epoch: Long,
-        enrolling: Boolean, returned: javax.crypto.Cipher?) {
-        val controller = biometric ?: return
-        viewModelScope.launch {
-            var opened = 0L
-            try {
-                val next = withContext(ioDispatcher) {
-                    operation.withLock {
-                        check(controller.accept(request) {})
-                        if (enrolling) { controller.completeEnrollment(request, returned); null }
-                        else {
-                            opened = controller.completeUnlock(request, returned)
-                            check(controller.accept(request) {})
-                            request.stage = BiometricStage.Snapshot
-                            readSnapshot(opened, state.value.copy(screen = Screen.Entries, hasVault = true,
-                                biometricEnabled = true, biometricAvailable = true))
-                        }
-                    }
-                }
-                if (!controller.accept(request) {
-                    if (enrolling) state.value = state.value.copy(busy = false, biometricEnabled = true,
-                        notice = "Біометрію ввімкнено.")
-                    else {
-                        check(next != null && leases.register(opened, epoch))
-                        location = source; candidate = null; newDocument = false
-                        state.value = next.copy(canReturnToCurrent = false, notice = null, canBiometricUnlock = true)
-                        opened = 0L // Ownership transferred to the session lease after native and snapshot checks.
-                    }
-                }) discardOpenedNative(opened)
-            } catch (error: Exception) {
-                discardOpenedNative(opened)
-                biometricFailed(request, epoch, error)
-            } finally { finishBiometric(request) }
-        }
-    }
-
-    private fun biometricFailed(request: BiometricUnlock.Request, epoch: Long, error: Throwable) {
-        if (biometricRequest === request && leases.epoch() == epoch && !backgrounded) {
-            val failure = BiometricFailure.at(request.stage, error)
-            Log.w("PQVaultBiometric", AndroidBiometricDiagnostics.format(failure, request.enrolling))
-            state.value = state.value.copy(busy = false, error = failure.userMessage(request.enrolling), notice = null)
-        }
-        finishBiometric(request)
-    }
-
-    private fun finishBiometric(request: BiometricUnlock.Request) {
-        biometric?.finish(request)
-        if (biometricRequest === request) {
-            biometricRequest = null
-            biometricPrompt?.cancel()
-        }
-    }
-
-    fun disableBiometric() {
-        val source = location ?: return
-        val controller = biometric ?: return
-        if (backgrounded || state.value.busy || leases.current() <= 0) return
-        val current = leases.current(); val epoch = leases.epoch()
-        state.value = state.value.copy(busy = true, biometricSettingsOpen = false)
-        viewModelScope.launch {
-            try {
-                withContext(ioDispatcher) { operation.withLock {
-                    if (!backgrounded && sessionIsCurrent(current, epoch) && location === source) controller.disable(source.id)
-                } }
-                if (!backgrounded && sessionIsCurrent(current, epoch)) state.value = state.value.copy(busy = false, biometricEnabled = false,
-                    notice = "Біометрію вимкнено.")
-            } catch (_: Exception) {
-                if (sessionIsCurrent(current, epoch)) state.value = state.value.copy(busy = false, error = "Не вдалося вимкнути біометрію. Спробуйте ще раз.")
-            }
-        }
+    private fun clearPendingKeys() {
+        pendingPqcKeys?.clear()
+        pendingPqcKeys = null
     }
 
     fun selectDocument(uri: Uri, create: Boolean) {
@@ -321,8 +165,10 @@ class VaultViewModel @JvmOverloads constructor(
                 if (selected != null && leases.epoch() == epoch) {
                     candidate = selected; newDocument = create; state.value = lockedState()
                 }
-            } catch (_: Exception) {
-                if (leases.epoch() == epoch) state.value = lockedState().copy(error = "Не вдалося відкрити файл. Оберіть доступну базу PQVault (.pqv).")
+            } catch (error: Exception) {
+                if (leases.epoch() == epoch) state.value = lockedState().copy(error =
+                    if (unsupportedFormat(error)) "Цей формат файлу не підтримується."
+                    else "Не вдалося відкрити файл. Оберіть доступну базу PQVault (.pqv).")
             }
         }
     }
@@ -384,43 +230,181 @@ class VaultViewModel @JvmOverloads constructor(
         }
     }
 
-    fun unlock(password: ByteArray) {
-        if (backgrounded || state.value.busy || leases.current() != 0L) { password.fill(0); return }
-        val source = candidate ?: location ?: run { password.fill(0); return }
-        val creating = newDocument
+    /** First input prepares encrypted bytes only; the password is never retained. */
+    fun preparePqcKeys(password: ByteArray) {
+        if (backgrounded || state.value.busy || leases.current() != 0L || !newDocument || candidate == null || pendingPqcKeys != null) {
+            password.fill(0); return
+        }
+        val source = candidate!!
+        val epoch = leases.beginPassword(password)
+        state.value = state.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            var pending: PendingPqcKeys? = null
+            try {
+                withContext(ioDispatcher) { operation.withLock {
+                    if (!requestIsCurrent(source, epoch)) return@withLock
+                    // JNI wipes each input. A short-lived copy permits initial fingerprint proof.
+                    val input = password.copyOf()
+                    val encrypted = try { pqcNative.pqcCreateKeys(input) } finally { input.fill(0) }
+                    var retained = false
+                    var key = 0L
+                    try {
+                        if (!requestIsCurrent(source, epoch)) return@withLock
+                        val returned = pqcNative.pqcUnlockKeys(encrypted, password)
+                        check(leases.registerKey(returned, epoch)) { "PQC key admission failed" }
+                        key = returned // Adopt before crossing any cancellable context boundary.
+                        val fingerprints = pqcNative.pqcKeyFingerprints(key)
+                        require(fingerprints.size == 64)
+                        if (!requestIsCurrent(source, epoch)) { fingerprints.fill(0); return@withLock }
+                        pending = PendingPqcKeys(encrypted, fingerprints, epoch)
+                        retained = true
+                    } finally {
+                        if (key > 0) { leases.clearKey(key); enqueueKeyClose(key) }
+                        if (!retained) encrypted.fill(0)
+                    }
+                } }
+                if (requestIsCurrent(source, epoch) && pending != null) {
+                    pendingPqcKeys = pending
+                    pending = null
+                    state.value = lockedState()
+                }
+            } catch (_: Exception) {
+                if (requestIsCurrent(source, epoch)) state.value = lockedState().copy(error = "Не вдалося підготувати ключ. Спробуйте ще раз.")
+            } catch (_: LinkageError) {
+                if (requestIsCurrent(source, epoch)) state.value = lockedState().copy(error = "Не вдалося підготувати ключ. Спробуйте ще раз.")
+            } finally { pending?.clear(); leases.finishPassword(password) }
+        }
+    }
+
+    /** A fresh repeated input authenticates exact stored bytes before any vault is created. */
+    fun verifyPqcKeys(password: ByteArray) {
+        val pending = pendingPqcKeys
+        val source = candidate
+        if (backgrounded || state.value.busy || leases.current() != 0L || !newDocument || pending == null || source == null || pending.epoch != leases.epoch()) {
+            password.fill(0); return
+        }
         val epoch = leases.beginPassword(password)
         state.value = state.value.copy(busy = true, error = null)
         viewModelScope.launch {
             var opened = 0L
             try {
-                val next = withContext(ioDispatcher) {
-                    operation.withLock {
-                        openSnapshot(source, creating, password, epoch) { opened = it }
-                    }
-                }
-                if (next != null && leases.epoch() == epoch) {
+                val next = withContext(ioDispatcher) { operation.withLock {
+                    if (!requestIsCurrent(source, epoch)) return@withLock null
+                    var key = 0L
+                    try {
+                        val encrypted = if (pending.persisted) keyStorage.read(pending.fingerprints) else pending.encrypted
+                        try {
+                            val returned = pqcNative.pqcUnlockKeys(encrypted, password)
+                            check(leases.registerKey(returned, epoch)) { "PQC key admission failed" }
+                            key = returned
+                            val fingerprints = pqcNative.pqcKeyFingerprints(key)
+                            try {
+                                require(fingerprints.size == 64 && fingerprints.contentEquals(pending.fingerprints))
+                                check(requestIsCurrent(source, epoch))
+                                if (!pending.persisted) {
+                                    keyStorage.createVerified(fingerprints, encrypted) { readBack ->
+                                        // Source bytes were freshly authenticated above. Storage checks exact
+                                        // staged/final equality; public fingerprints and epoch are also required.
+                                        requestIsCurrent(source, epoch) && readBack.contentEquals(encrypted) &&
+                                            fingerprints.contentEquals(pending.fingerprints)
+                                    }
+                                    pending.persisted = true
+                                }
+                                check(requestIsCurrent(source, epoch))
+                                opened = try { consumeKey(key) { pqcNative.create(key) } }
+                                finally { key = 0L }
+                                check(leases.register(opened, epoch)) { "PQC vault admission failed" }
+                                persist(opened, source, epoch, create = true)
+                                readSnapshot(opened, state.value.copy(screen = Screen.Entries, hasVault = true,
+                                    pqcKeyReady = true, pqcKeysPendingVerification = false))
+                            } finally { fingerprints.fill(0) }
+                        } finally { if (encrypted !== pending.encrypted) encrypted.fill(0) }
+                    } finally { if (key > 0) { leases.clearKey(key); enqueueKeyClose(key) } }
+                } }
+                if (next != null && sessionIsCurrent(opened, epoch) && !backgrounded) {
                     location = source; candidate = null; newDocument = false
+                    clearPendingKeys()
                     state.value = next.copy(canReturnToCurrent = false, notice = null)
+                    opened = 0L
                 } else discardOpenedNative(opened)
             } catch (_: Exception) {
                 discardOpenedNative(opened)
-                if (leases.epoch() == epoch) state.value = lockedState().copy(error = "Не вдалося відкрити базу. Перевірте пароль і доступ до файлу.")
+                if (leases.epoch() == epoch && !backgrounded) state.value = lockedState().copy(error = "Не вдалося створити базу. Перевірте пароль і доступ до файлу.")
+            } catch (_: LinkageError) {
+                discardOpenedNative(opened)
+                if (leases.epoch() == epoch && !backgrounded) state.value = lockedState().copy(error = "Не вдалося створити базу. Перевірте пароль і доступ до файлу.")
             } finally { leases.finishPassword(password) }
         }
     }
 
-    private fun openSnapshot(source: VaultLocation, creating: Boolean, password: ByteArray, epoch: Long, onOpened: (Long) -> Unit): VaultUiState? {
-        if (leases.epoch() != epoch) return null
-        val encrypted = if (!creating) files.open(source) else null
-        if (leases.epoch() != epoch) return null
-        val opened = if (encrypted != null) NativeBridge.unlock(encrypted, password) else NativeBridge.create(password)
-        // The caller owns cleanup before any registration, persistence or snapshot can fail.
-        onOpened(opened)
-        if (!leases.register(opened, epoch)) {
-            discardNative(opened); onOpened(0L); return null
+    /** Positive successful returns consume the key; failures still need best-effort cleanup. */
+    private fun consumeKey(key: Long, action: () -> Long): Long {
+        try { return action().also { check(it > 0L) { "Invalid PQC vault handle" } } }
+        catch (error: Exception) { enqueueKeyClose(key); throw error }
+        catch (error: LinkageError) { enqueueKeyClose(key); throw error }
+        finally { leases.clearKey(key) }
+    }
+
+    private fun unsupportedFormat(error: Exception) = error.message in setOf(
+        "Not a PQVault file", "Unsupported PQVault format", "Unsupported PQVault envelope", "Invalid PQVault framing",
+    )
+
+    private fun requestIsCurrent(source: VaultLocation, epoch: Long) =
+        !backgrounded && leases.epoch() == epoch && (candidate ?: location) === source
+
+    /** File hashes select an untrusted local package; only native authentication admits a session. */
+    fun unlock(password: ByteArray) {
+        if (backgrounded || state.value.busy || leases.current() != 0L || newDocument) { password.fill(0); return }
+        val source = candidate ?: location ?: run { password.fill(0); return }
+        val epoch = leases.beginPassword(password)
+        state.value = state.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            var opened = 0L
+            try {
+                val next = withContext(ioDispatcher) { operation.withLock {
+                    if (!requestIsCurrent(source, epoch)) return@withLock null
+                    val encrypted = files.open(source) // Bounded v2 framing precedes hash lookup.
+                    try {
+                        check(requestIsCurrent(source, epoch))
+                        val expected = encrypted.copyOfRange(80, 144)
+                        val packageBytes = keyStorage.read(expected)
+                        var key = 0L
+                        try {
+                            check(requestIsCurrent(source, epoch))
+                            val returned = pqcNative.pqcUnlockKeys(packageBytes, password)
+                            check(leases.registerKey(returned, epoch)) { "PQC key admission failed" }
+                            key = returned
+                            val fingerprints = pqcNative.pqcKeyFingerprints(key)
+                            try { require(fingerprints.size == 64 && fingerprints.contentEquals(expected)) }
+                            finally { fingerprints.fill(0) }
+                            check(requestIsCurrent(source, epoch))
+                            opened = try { consumeKey(key) { pqcNative.unlock(encrypted, key) } }
+                            finally { key = 0L }
+                            check(leases.register(opened, epoch)) { "PQC vault admission failed" }
+                            readSnapshot(opened, state.value.copy(screen = Screen.Entries, hasVault = true,
+                                pqcKeyReady = true, pqcKeysPendingVerification = false))
+                        } finally {
+                            if (key > 0) { leases.clearKey(key); enqueueKeyClose(key) }
+                            packageBytes.fill(0); expected.fill(0)
+                        }
+                    } finally { encrypted.fill(0) }
+                } }
+                if (next != null && sessionIsCurrent(opened, epoch) && !backgrounded) {
+                    location = source; candidate = null; newDocument = false
+                    state.value = next.copy(canReturnToCurrent = false, notice = null)
+                    opened = 0L
+                } else discardOpenedNative(opened)
+            } catch (error: Exception) {
+                discardOpenedNative(opened)
+                if (leases.epoch() == epoch && !backgrounded) state.value = lockedState().copy(error =
+                    if (unsupportedFormat(error))
+                        "Цей формат файлу не підтримується."
+                    else "Не вдалося відкрити базу. Перевірте пароль, відповідний ключ і доступ до файлу.")
+            } catch (_: LinkageError) {
+                discardOpenedNative(opened)
+                if (leases.epoch() == epoch && !backgrounded) state.value = lockedState().copy(error = "Не вдалося відкрити базу. Перевірте пароль, відповідний ключ і доступ до файлу.")
+            } finally { leases.finishPassword(password) }
         }
-        if (creating) persist(opened, source, epoch, create = true)
-        return readSnapshot(opened, state.value.copy(screen = Screen.Entries, hasVault = true, busy = false))
     }
 
     private suspend fun discardOpenedNative(opened: Long) {
@@ -484,6 +468,11 @@ class VaultViewModel @JvmOverloads constructor(
             } catch (_: Exception) {
                 if (leases.epoch() == epoch) {
                     // Close the native session; provider failures may require encrypted recovery.
+                    lock()
+                    state.value = state.value.copy(error = "Не вдалося зберегти файл. Якщо доступна копія відновлення, збережіть її в інше місце.")
+                }
+            } catch (_: LinkageError) {
+                if (leases.epoch() == epoch) {
                     lock()
                     state.value = state.value.copy(error = "Не вдалося зберегти файл. Якщо доступна копія відновлення, збережіть її в інше місце.")
                 }
@@ -560,7 +549,6 @@ class VaultViewModel @JvmOverloads constructor(
         lifecycleOwners.set(owner, true)
         backgrounded = false
         setForeground(true)
-        refreshBiometricAvailability()
     }
 
     fun onBackground(owner: Any, immediately: Boolean = false) {
@@ -731,7 +719,7 @@ class VaultViewModel @JvmOverloads constructor(
 
     fun lock() {
         val current = leases.lock()
-        val prompt = invalidateBiometric()
+        clearPendingKeys()
         closeBiometricSettings()
         autoLock.cancel()
         autoLockJob?.cancel(); autoLockJob = null
@@ -740,7 +728,6 @@ class VaultViewModel @JvmOverloads constructor(
         entryCopy.clear()
         generator.clear()
         state.value = lockedState()
-        prompt?.cancel()
         if (current > 0) cleanupScope.launch {
             runCatching { NativeBridge.close(current) }
         }
@@ -756,8 +743,7 @@ class VaultViewModel @JvmOverloads constructor(
     override fun onCleared() {
         backgrounded = true
         val current = leases.lock()
-        val prompt = invalidateBiometric()
-        biometricPrompt = null; biometricPromptOwner = null
+        clearPendingKeys()
         autoLock.cancel()
         autoLockJob?.cancel(); autoLockJob = null
         revealGeneration.incrementAndGet()
@@ -765,12 +751,12 @@ class VaultViewModel @JvmOverloads constructor(
         entryCopy.clear()
         generator.clear()
         state.value = lockedState()
-        prompt?.cancel()
         clipboard.setForeground(clipboardOwner, false)
         if (current > 0) cleanupScope.launch {
             runCatching { NativeBridge.close(current) }
         }
-        cleanupJob.complete()
+        // Finite cleanup tasks must also accept keys returned after UI cancellation.
+        // This scope has no UI lifetime parent and deliberately remains available.
         super.onCleared()
     }
 }

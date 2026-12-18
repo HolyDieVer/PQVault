@@ -19,7 +19,7 @@ class ReadOnlyFixtureProvider : ContentProvider() {
         if (mode != "r") throw FileNotFoundException("Synthetic fixture is read-only")
         val context = requireNotNull(context)
         val file = File(context.cacheDir, "readonly-test.pqv")
-        if (!file.exists()) context.assets.open("readonly-test.pqv").use { input -> file.outputStream().use { input.copyTo(it) } }
+        file.writeBytes(PqcTestVaultNative.readOnlyBytes)
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
     override fun insert(uri: Uri, values: ContentValues?): Uri = throw UnsupportedOperationException()

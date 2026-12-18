@@ -17,6 +17,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 /** Real Activity wiring, using only the read-only encrypted synthetic provider. */
 @RunWith(AndroidJUnit4::class)
@@ -27,7 +28,10 @@ class AutoLockActivityTest {
     private val hadTimeout = appearance.contains("auto-lock-seconds")
     private val priorTimeout = runCatching { appearance.getInt("auto-lock-seconds", 30) }.getOrDefault(30)
 
-    @Before fun prepare() { Intents.init() }
+    @Before fun prepare() {
+        PqcTestVaultNative.installPackage(File(context.noBackupFilesDir, "pqc"), PqcTestVaultNative.readOnlyBytes)
+        Intents.init()
+    }
     @After fun cleanup() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val edit = appearance.edit()

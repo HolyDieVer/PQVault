@@ -23,7 +23,7 @@ class BackupFixtureProvider : ContentProvider() {
         val file = File(context.cacheDir, "backup-test-$name.pqv")
         if (!file.exists()) {
             if (name.startsWith("corrupt")) {
-                val bytes = context.assets.open("readonly-test.pqv").use { it.readBytes() }
+                val bytes = PqcTestVaultNative.readOnlyBytes.copyOf()
                 bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
                 file.writeBytes(bytes)
             } else file.writeBytes(byteArrayOf())

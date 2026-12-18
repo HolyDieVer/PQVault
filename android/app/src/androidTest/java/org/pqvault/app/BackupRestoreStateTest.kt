@@ -24,6 +24,7 @@ class BackupRestoreStateTest {
     private class FixtureApplication(context: Context, private val directory: File) : Application() {
         init { attachBaseContext(context) }
         override fun getFilesDir() = directory
+        override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
         override fun checkUriPermission(uri: Uri, pid: Int, uid: Int, modeFlags: Int): Int =
             if (uri.authority == "org.pqvault.app.test.backup") PackageManager.PERMISSION_GRANTED
             else super.checkUriPermission(uri, pid, uid, modeFlags)
@@ -34,10 +35,10 @@ class BackupRestoreStateTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private fun directory() = File(context.cacheDir, "backup-state-${System.nanoTime()}").apply { mkdirs() }
     private fun original(directory: File): ByteArray {
-        val native = NativeBridge.create("original-test-only".toByteArray())
+        val native = PqcTestVaultNative.create("original-test-only".toByteArray())
         try {
             NativeBridge.upsert(native, """{"id":"55555555-5555-4555-8555-555555555555","title":"Original synthetic","username":"","password":"test-only","url":"","notes":"","category":null,"created_at":1,"modified_at":1}""")
-            return NativeBridge.save(native).also { File(directory, "vault.pqv").writeBytes(it) }
+            return NativeBridge.save(native).also { PqcTestVaultNative.writeFixture(directory, it) }
         } finally { NativeBridge.close(native) }
     }
     private fun unlockOriginal(vm: VaultViewModel) {
@@ -48,6 +49,7 @@ class BackupRestoreStateTest {
     @Test fun wrongPasswordDamagedFileAndProviderFailureLeaveOriginalAvailable() {
         val directory = directory()
         val before = original(directory)
+        PqcTestVaultNative.installPackage(File(directory, "no-backup/pqc"), PqcTestVaultNative.readOnlyBytes)
         val vm = VaultViewModel(FixtureApplication(context, directory))
         try {
             unlockOriginal(vm)
@@ -71,7 +73,7 @@ class BackupRestoreStateTest {
             val denied = Uri.parse("content://org.pqvault.app.test.backup/denied-${System.nanoTime()}")
             main { vm.selectDocument(denied, false) }
             awaitState(vm) { !it.busy && it.error != null }
-            assertEquals("База попередньої версії", vm.ui.value.fileName)
+            assertEquals("База у внутрішньому сховищі", vm.ui.value.fileName)
             main { vm.unlock("original-test-only".toByteArray()) }
             assertEquals("Original synthetic", awaitState(vm) { it.screen == Screen.Entries }.entries.single().title)
             assertArrayEquals(before, File(directory, "vault.pqv").readBytes())
@@ -81,6 +83,7 @@ class BackupRestoreStateTest {
     @Test fun verifiedCandidateCommitsOnlyAfterAuthenticationAndNeverRewritesTheOriginal() {
         val directory = directory()
         val before = original(directory)
+        PqcTestVaultNative.installPackage(File(directory, "no-backup/pqc"), PqcTestVaultNative.readOnlyBytes)
         val vm = VaultViewModel(FixtureApplication(context, directory))
         try {
             unlockOriginal(vm)
@@ -108,6 +111,7 @@ class BackupRestoreStateTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val returned = AtomicReference<ByteArray>()
+        PqcTestVaultNative.installPackage(File(directory, "no-backup/pqc"), PqcTestVaultNative.readOnlyBytes)
         val vm = VaultViewModel(FixtureApplication(context, directory), persistenceNative = VaultPersistenceNative {
             val bytes = NativeBridge.save(it)
             returned.set(bytes); entered.countDown()
@@ -130,6 +134,7 @@ class BackupRestoreStateTest {
         val directory = directory()
         val before = original(directory)
         val app = FixtureApplication(context, directory)
+        PqcTestVaultNative.installPackage(File(directory, "no-backup/pqc"), PqcTestVaultNative.readOnlyBytes)
         val vm = VaultViewModel(app)
         val owner = Any()
         try {
@@ -151,12 +156,12 @@ class BackupRestoreStateTest {
             main { vm.exportRecovery(target) }
             awaitState(vm) { !it.busy && it.notice != null }
             val bytes = context.contentResolver.openInputStream(target)!!.use { it.readBytes() }
-            val independent = NativeBridge.unlock(bytes, "original-test-only".toByteArray())
+            val independent = PqcTestVaultNative.unlock(bytes, "original-test-only".toByteArray())
             try { assertTrue(NativeBridge.snapshot(independent).contains("Original synthetic")) }
             finally { NativeBridge.close(independent) }
             assertTrue(vm.ui.value.canReturnToCurrent)
             main { vm.returnToCurrent() }
-            assertEquals("База попередньої версії", vm.ui.value.fileName)
+            assertEquals("База у внутрішньому сховищі", vm.ui.value.fileName)
             assertArrayEquals(changed, File(directory, "vault.pqv").readBytes())
             assertTrue(recovery.hasRecovery(source))
         } finally { main { vm.lock() }; directory.deleteRecursively() }

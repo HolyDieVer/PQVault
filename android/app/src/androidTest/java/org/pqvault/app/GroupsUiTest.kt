@@ -30,15 +30,16 @@ class GroupsUiTest {
     private class FixtureApplication(context: Context, private val directory: File) : Application() {
         init { attachBaseContext(context) }
         override fun getFilesDir() = directory
+        override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
     }
     private fun main(action: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(action)
     private fun withVault(action: (VaultViewModel) -> Unit) {
         val directory = File(context.cacheDir, "group-ui-${System.nanoTime()}").apply { mkdirs() }
-        val handle = NativeBridge.create("groups-ui-test-master".toByteArray())
+        val handle = PqcTestVaultNative.create("groups-ui-test-master".toByteArray())
         try {
             NativeBridge.upsertCategory(handle, """{"id":"$groupId","name":"Тестова група","icon_id":"bank"}""")
             NativeBridge.upsert(handle, """{"id":"$entryId","title":"Synthetic group member","username":"test-only","password":"group-test-only","url":"","notes":"","category":"$groupId","icon_id":"discord","created_at":1,"modified_at":1}""")
-            File(directory, "vault.pqv").writeBytes(NativeBridge.save(handle))
+            PqcTestVaultNative.writeFixture(directory, NativeBridge.save(handle))
         } finally { NativeBridge.close(handle) }
         val vm = VaultViewModel(FixtureApplication(context, directory))
         try {

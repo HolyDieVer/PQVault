@@ -34,16 +34,17 @@ class PasswordUiTest {
     private class FixtureApplication(context: Context, private val directory: File) : Application() {
         init { attachBaseContext(context) }
         override fun getFilesDir(): File = directory
+        override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
     }
 
     private fun main(action: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(action)
 
     private fun withVault(native: PasswordNative = JniPasswordNative, action: (VaultViewModel) -> Unit) {
         val directory = File(context.cacheDir, "password-ui-${System.nanoTime()}").apply { mkdirs() }
-        val handle = NativeBridge.create("ui-tools-test-master".toByteArray())
+        val handle = PqcTestVaultNative.create("ui-tools-test-master".toByteArray())
         try {
             NativeBridge.upsert(handle, """{"id":"$id","title":"Synthetic tools","username":"","password":"hidden-ui-test-only","url":"","notes":"","category":null,"created_at":1,"modified_at":1}""")
-            File(directory, "vault.pqv").writeBytes(NativeBridge.save(handle))
+            PqcTestVaultNative.writeFixture(directory, NativeBridge.save(handle))
         } finally { NativeBridge.close(handle) }
         val vm = VaultViewModel(FixtureApplication(context, directory), native)
         try {

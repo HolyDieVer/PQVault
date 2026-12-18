@@ -40,7 +40,7 @@ class PasswordToolsTest {
     }
 
     @Test fun hiddenEntryCopiesActualNativePasswordAndWipesTemporaryBytes() {
-        val handle = NativeBridge.create("copy-test-only-master".toByteArray())
+        val handle = PqcTestVaultNative.create("copy-test-only-master".toByteArray())
         try {
             val id = "88888888-8888-4888-8888-888888888888"
             NativeBridge.upsert(handle, """{"id":"$id","title":"Synthetic","username":"","password":"hidden-test-only","url":"","notes":"","category":null,"created_at":1,"modified_at":1}""")
