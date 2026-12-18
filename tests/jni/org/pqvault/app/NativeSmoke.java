@@ -43,6 +43,12 @@ public final class NativeSmoke {
         fails(() -> NativeBridge.create(owner), "reused key accepted");
         fails(() -> NativeBridge.create(handle), "vault handle accepted as key");
         NativeBridge.upsert(handle, "{\"id\":\"" + ID + "\",\"title\":\"Synthetic\",\"username\":\"test-user\",\"password\":\"jni-test-only\",\"url\":\"https://example.invalid\",\"notes\":\"\",\"category\":null,\"created_at\":1,\"modified_at\":1}");
+        String category = NativeBridge.addCategory(handle, "Synthetic group");
+        NativeBridge.upsertCategory(handle, "{\"id\":\"" + category + "\",\"name\":\"Updated synthetic group\",\"icon_id\":\"bank\"}");
+        check(NativeBridge.snapshot(handle).contains("Updated synthetic group"), "category JNI roundtrip");
+        byte[] generated = NativeBridge.generatePassword(24, 15);
+        check(generated.length == 24, "native generator length");
+        Arrays.fill(generated, (byte) 0);
         String snapshot = NativeBridge.snapshot(handle);
         check(snapshot.contains("Synthetic") && !snapshot.contains("jni-test-only"), "redacted snapshot");
         byte[] revealed = NativeBridge.reveal(handle, ID);
@@ -70,6 +76,18 @@ public final class NativeSmoke {
         check(!Arrays.equals(encrypted, second), "fresh save material");
         NativeBridge.close(handle);
         fails(() -> NativeBridge.snapshot(handle), "locked handle accepted");
+        byte[] copiedFile = Arrays.copyOf(encrypted, encrypted.length);
+        long copied = NativeBridge.unlock(copiedFile, key(packageBytes));
+        check(NativeBridge.snapshot(copied).contains("Synthetic"), "same-key copied file reopen");
+        NativeBridge.close(copied);
+        byte[] legacy = Files.readAllBytes(Path.of("tests/fixtures/legacy-icons-0.3.pqv"));
+        byte[] tampered = Arrays.copyOf(encrypted, encrypted.length);
+        tampered[tampered.length - 1] ^= 1;
+        for (byte[] rejected : new byte[][] {legacy, tampered}) {
+            long attempt = key(packageBytes);
+            fails(() -> NativeBridge.unlock(rejected, attempt), "legacy/tampered file accepted");
+            fails(() -> NativeBridge.pqcKeyFingerprints(attempt), "rejected file retained keys");
+        }
         byte[] wrong = {1, 2, 3};
         fails(() -> NativeBridge.pqcUnlockKeys(packageBytes, wrong), "wrong package password accepted");
         cleared(wrong, "wrong password wiped");

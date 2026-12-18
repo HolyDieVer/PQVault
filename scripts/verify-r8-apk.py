@@ -16,24 +16,22 @@ BRIDGE = "Lorg/pqvault/app/NativeBridge;"
 BYTES_TO_HANDLE = "([B)J"
 HANDLE_STRING_TO_VOID = "(JLjava/lang/String;)V"
 NATIVE = {
-    "create": BYTES_TO_HANDLE, "unlock": "([B[B)J", "snapshot": "(J)Ljava/lang/String;",
-    "biometricEnroll": "(J[B[B)[B", "biometricUnlock": "([B[B)J",
+    "pqcCreateKeys": "([B)[B", "pqcUnlockKeys": "([B[B)J",
+    "pqcKeyFingerprints": "(J)[B", "pqcCloseKeys": "(J)V",
+    "create": "(J)J", "unlock": "([BJ)J", "snapshot": "(J)Ljava/lang/String;",
     "upsert": HANDLE_STRING_TO_VOID, "remove": HANDLE_STRING_TO_VOID,
     "reveal": "(JLjava/lang/String;)[B", "generatePassword": "(II)[B",
     "addCategory": "(JLjava/lang/String;)Ljava/lang/String;",
     "upsertCategory": HANDLE_STRING_TO_VOID, "save": "(J)[B", "close": "(J)V",
-    "share": "(J[B[B[B)[B", "receiveShare": "([B[B[B[B[B)J",
+    "share": "(J[B[B[B)[B", "receiveShare": "([B[B[B[BJ)J",
 }
 WIPE = {
     "NativeSessionLease": {"beginPassword": BYTES_TO_HANDLE, "finishPassword": "([B)V", "invalidatePending": "()V", "lock": "()J"},
     "SecretBuffer": {"clear": "()V", "complete": "(J[B)Z"},
     "PasswordClipboard": {"copy": "([B)Z"},
-    "VaultViewModel": {"hideSecret": "()V", "lock": "()V"},
+    "VaultViewModel": {"preparePqcKeys": "([B)V", "verifyPqcKeys": "([B)V", "unlock": "([B)V",
+                       "hideSecret": "()V", "lock": "()V"},
     "VaultSessionSaver": {"snapshot": "(JJ)[B"},
-    "BiometricUnlock": {"finish": "(Lorg/pqvault/app/BiometricUnlock$Request;)V", "cancel": "()V",
-                        "prepareEnrollment": "(Lorg/pqvault/app/BiometricUnlock$Request;J[B)Ljavax/crypto/Cipher;",
-                        "completeEnrollment": "(Lorg/pqvault/app/BiometricUnlock$Request;Ljavax/crypto/Cipher;)Z",
-                        "completeUnlock": "(Lorg/pqvault/app/BiometricUnlock$Request;Ljavax/crypto/Cipher;)J"},
 }
 ABIS = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86": (1, 3), "x86_64": (2, 62)}
 ELF_LAYOUT = {2: ("Q", 32, 54, 56, 48), 1: ("I", 28, 42, 32, 28)}
@@ -58,6 +56,7 @@ def check_elf(data, abi):
 
 
 def native_self_test():
+    rejected = 0
     for abi, (elf_class, machine) in ABIS.items():
         width, header_at, count_at, row_size, alignment_at = ELF_LAYOUT[elf_class]
         data = bytearray(64 + row_size)
@@ -72,8 +71,9 @@ def native_self_test():
         unaligned = bytearray(data); struct.pack_into("<" + width, unaligned, 64 + alignment_at, 4096)
         for damaged in (data[:63], data[:-1], wrong_machine, unaligned):
             try: check_elf(damaged, abi)
-            except ValueError: pass  # Expected rejection of deliberately damaged synthetic ELF.
+            except ValueError: rejected += 1
             else: raise AssertionError("Invalid ELF accepted: " + abi)
+    return rejected
 
 
 def check_exports(library):
@@ -83,6 +83,9 @@ def check_exports(library):
         exported = {line.split()[-1].split("@")[0] for line in symbols.splitlines() if line.split()}
         for name in NATIVE:
             require("Java_org_pqvault_app_NativeBridge_" + name in exported, "Native export missing: " + name)
+        expected = {"Java_org_pqvault_app_NativeBridge_" + name for name in NATIVE}
+        require({name for name in exported if name.startswith("Java_org_pqvault_app_NativeBridge_")} == expected,
+                "Unexpected NativeBridge export")
 
 
 def verify_native(apk, abis):
@@ -269,6 +272,12 @@ class Contract:
         for name,signature in NATIVE.items():
             found = self.defs.get((BRIDGE,name,signature))
             require(found is not None and found[0].methods[found[1]][0] & 0x100, "Native JNI method missing/renamed: "+name)
+        actual = {(name,signature) for (owner,name,signature),(dex,index) in self.defs.items()
+                  if owner == BRIDGE and dex.methods[index][0] & 0x100}
+        require(actual == set(NATIVE.items()), "Unexpected native JNI method/signature")
+        require(not any(name.startswith("org.pqvault.app.PqcTestVaultNative") for name in self.names)
+                and not any("PqcTestVaultNative" in owner for dex in self.dexes for owner in dex.classes),
+                "Test helper in production APK")
         clinit = self.defs.get((BRIDGE,"<clinit>","()V"))
         require(clinit and any(clinit[0].refs[target] == ("Ljava/lang/System;","loadLibrary","(Ljava/lang/String;)V") for _,_,target in clinit[0].invokes(clinit[1])), "JNI library initialization missing")
         ctor = self.find("VaultViewModel","<init>","(Landroid/app/Application;)V")
@@ -276,14 +285,15 @@ class Contract:
         for cls, methods in WIPE.items():
             for name,signature in methods.items():
                 require(self.fills(self.find(cls,name,signature)), "Byte-array wipe call missing: "+cls+"."+name)
-        return {"jni_methods":len(NATIVE),"public_view_model_constructor":True,"wipe_methods":sum(map(len,WIPE.values()))}
+        return {"jni_methods":len(NATIVE),"public_view_model_constructor":True,
+                "wipe_methods":sum(map(len,WIPE.values())),"test_helpers_excluded":True}
 
 
 def self_test(dexes, names):
     mapping_self_test()
     native_self_test()
     good = Contract(dexes,names); good.validate()
-    native = good.defs[(BRIDGE,"create",BYTES_TO_HANDLE)]
+    native = good.defs[(BRIDGE,"create","(J)J")]
     ctor = good.find("VaultViewModel","<init>","(Landroid/app/Application;)V")
     wipe = good.find("NativeSessionLease","invalidatePending","()V")
     cases = []
@@ -297,7 +307,21 @@ def self_test(dexes, names):
         changed=encode(flags & ~flag, end-at)
         require(len(changed)==end-at,"Mutation changes integer width")
         data[at:end]=changed; cases.append((dex,data,expected))
-    for method in (wipe, good.find("BiometricUnlock", "cancel", "()V")):
+    # Remove the required new unlock declaration without damaging DEX framing.
+    dex,index = good.defs[(BRIDGE,"unlock","([BJ)J")]
+    data = bytearray(dex.data)
+    struct.pack_into("<I", data, dex.u32(92)+index*8+4, dex.strings.index("snapshot"))
+    cases.append((dex,data,"Native JNI method missing/renamed: unlock"))
+    # Give package unlock the valid but incorrect create(J)J prototype.
+    dex,index = good.defs[(BRIDGE,"pqcUnlockKeys","([B[B)J")]
+    data = bytearray(dex.data)
+    _,create_index = good.defs[(BRIDGE,"create","(J)J")]
+    struct.pack_into("<H", data, dex.u32(92)+index*8+2, dex.u16(dex.u32(92)+create_index*8+2))
+    cases.append((dex,data,"Native JNI method missing/renamed: pqcUnlockKeys"))
+    for method in (wipe,
+                   good.find("NativeSessionLease", "finishPassword", "([B)V"),
+                   *(good.find("VaultViewModel", name, "([B)V")
+                     for name in ("preparePqcKeys", "verifyPqcKeys", "unlock"))):
         dex,index=method; data=bytearray(dex.data)
         for at,size,target in dex.invokes(index):
             ref=dex.refs[target]
@@ -330,7 +354,9 @@ def main():
         verify_native(apk, args.abis)
     names=mapping(args.mapping)
     result=Contract(dexes,names).validate()
-    if args.self_test: result["rejected_artifact_mutations"]=self_test(dexes,names)
+    if args.self_test:
+        result["rejected_artifact_mutations"]=self_test(dexes,names)
+        result["rejected_native_mutations"]=native_self_test()
     result["native_abis"] = sorted(set(args.abis))
     result["native_16k_alignment"] = True
     resources=subprocess.run(["bash",str(ROOT/"scripts/aapt2"),"dump","resources",str(args.apk.resolve())],check=True,capture_output=True,text=True).stdout

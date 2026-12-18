@@ -1,109 +1,69 @@
-# Threat model and security limits
+# Threat model and security limits — local PQC v2
 
-This is an unaudited prototype. Use synthetic data only until an independent
-security review covers dependencies, wire protocols, JNI, storage and Android UI.
+Unaudited Android 0.7.0-pqc-prototype/versionCode=12; synthetic data only. Independent
+review of dependencies, framing, composition, JNI, storage and Android UI is
+required before real passwords. No FIPS module validation is claimed.
 
-Assets: master password, KEK, DEK, entry passwords/notes, PQC private keys, trusted
-sender public-key bindings and integrity of the encrypted file.
+Assets: master password, package KEK/DEK, owner KEM/signing seeds and private keys,
+plaintext model/entry secrets, trusted sender bindings and file integrity.
 
-| Threat | Prototype mitigation | Remaining limitation |
+| Threat | Implemented mitigation | Remaining limitation |
 |---|---|---|
-| Copied locked file | Argon2id password key, random salt/DEK, AES-256-GCM | Weak master passwords remain guessable offline |
-| Edited header/ciphertext | Authenticated header/body; fail closed on IDs/versions/lengths | File deletion and denial of service remain possible |
-| Malicious parameters/files | Size, KDF cost, version, ID and model bounds before expensive work | Upstream KDBX decompression has separate limits; see compatibility report |
-| Harvest-now/decrypt-later sharing | Final ML-KEM-768 with authenticated transfer | Application protocol and sender key trust need independent review |
-| Forged sender | ML-DSA-65 and externally pinned sender key | Trusted key provisioning and revocation are not a product workflow yet |
-| Rollback to an older valid file | No automatic algorithm downgrade | No monotonic rollback protection; attacker can replay an authentic old file |
-| Lost/forgotten master password | Portable password-protected file | No recovery service, escrow or hidden backdoor |
-| Background or screenshots | Configurable background auto-lock (default30seconds), immediate reveal/input clearing, FLAG_SECURE, ten-second reveal | Accessibility services, malicious IME, OS/root compromise remain outside protection |
-| Memory disclosure after lock | Zeroize native keys/model and clear byte buffers/UI | No absolute erasure guarantee across all platform and dependency copies |
-| Copied entry/generated password | Sensitive clipboard hint, unique ownership marker, 30-second cleanup attempt and focus retry; late JNI results invalidated on lock | Background access/process death can prevent cleanup; Android has no atomic compare-and-clear; OS/IME/readers can retain text. See PASSWORD_TOOLS.md |
-| Interrupted save | Encrypted local recovery staging, digest checks, verified document writes; atomic legacy storage | External providers may partially write or race; explicit recovery/new-file export may be required |
+| Stolen locked `.pqv` alone | Mandatory ML-KEM-768 envelope and AES-256-GCM; private key absent from file | Security also depends on libraries, RNG and protocol implementation |
+| Stolen `.pqv` plus encrypted owner package | Argon2id 64 MiB/3/1 default protects separate 320-byte packet | Weak master permits offline guessing; no extra password-independent factor once package is compromised |
+| Modified header/envelope/ciphertext | ML-DSA-65 signed context plus authenticated header/body and expected owner keys | Deletion and denial of service remain possible; file fingerprints alone are untrusted |
+| Malicious format/parameters | Exact bounded v2 framing,16MiB model cap, bounded key parser/KDF before work; no v1/unknown fallback | Upstream KDBX decompression has separate limitations |
+| Stolen static owner private keys | No password-wrapped DEK bypass in main file | Previously captured matching files can decrypt; static KEM has no forward secrecy |
+| Authentic old file replay | Unknown algorithms/old development v1 reject | Authentic v2 rollback remains possible; random generation_id is not monotonic protection |
+| Lost phone/key package or deleted app data | Files stay encrypted; copies require corresponding keys | No key export/import, key-loss recovery, escrow or backdoor; file plus master alone is insufficient |
+| Lost master | Package remains encrypted | No master recovery; strong master required when package can be stolen |
+| OS/root or open-memory compromise | Android sandbox, short-lived inputs, Rust-owned keys, lock cleanup | Unlocked model/private keys reside in process; malicious OS/IME/accessibility can capture secrets |
+| Background/screenshot disclosure | FLAG_SECURE, immediate reveal/editor cleanup; elapsedRealtime grace deadline | Established session remains in memory for 0–300seconds (default 30); suspension can delay physical cleanup |
+| Memory after lock | Native zeroization, array fills, epoch invalidation and key/vault close | Stack/register/spill/allocator, JNI, Serde, JVM/Compose/IME and library copies lack absolute erasure guarantees |
+| Copied/generated password | Sensitive clipboard hint, unique ownership marker,30-second cleanup/focus retry | Process death/background restrictions and non-atomic clipboard access can prevent cleanup |
+| Interrupted or raced SAF save | Encrypted v2 pending/previous staging, baseline digest and verified read-back | No universal atomic write/CAS/cancel; partial target writes or already-started writes after lock remain possible |
+| Forged transfer sender | ML-DSA-65 and caller-trusted public key | Identity enrollment/revocation/replay tracking and sharing UI are absent |
 
-Argon2's work memory and AES key schedules enable explicit zeroization. However,
-Rust stack/register copies, compiler spills, allocator history, Serde scratch
-buffers for escaped strings/partial deserialization, JNI conversions, Kotlin/Java
-immutable Strings and Compose text/IME buffers may retain copies. Locking removes
-reachable application state; it does not prove physical memory erasure.
+## What the extra key factor means
 
-Local at-rest protection is symmetric AES-256 plus password entropy. ML-KEM is
-not used to claim a master-password vault is immune to quantum password guessing.
-PQC affects the recipient exchange scenario. No FIPS validation certificate or
-independent library/application audit is claimed.
+A stolen `.pqv` v2 alone is insufficient for password guessing against the file:
+it has no password slot and needs the external private ML-KEM key. If both file
+and package are stolen, the package master remains an offline attack target.
+Putting seeds inside the same password vault would remove this separation.
+A KDBX database with a separate keyfile has an analogous additional factor;
+there is no blanket claim that PQVault is superior or unbreakable. AES-256-GCM
+encrypts the data in this KEM–DEM scheme; PQC does not remove symmetric crypto
+or make a weak master safe. Final NIST vectors are tests, not an audit.
 
-No real passwords appear in fixtures or demo data. Logs contain no entry, master
-password or key values. Standard local Rust test assertion messages use synthetic
-fixtures only. There is no telemetry SDK or compulsory cloud service.
+## Package, lifecycle and recovery boundaries
 
-Before release: independent audit; Android device tests for lifecycle/races,
-memory/IME/accessibility behavior; bounded KDBX decompression; full vector suites
-and fuzzing; backup/rollback strategy; sender identity provisioning/revocation;
-biometric Keystore/device-policy review; migration verification and dependency security review.
+Only encrypted 320-byte owner packages persist under `noBackupFilesDir/pqc/`.
+Rust owns seeds/private keys; Kotlin sees public fingerprints/ciphertext/handles.
+Create requires a fresh repeated master and verified atomic package persistence.
+Open authenticates package, expected keys, signature, AEAD and model before
+admitting a candidate; no missing/wrong-key fallback exists. Main biometric unlock
+is unavailable; retained standalone biometric classes do not authorize v2.
 
-Android0.5.0: a stable unlocked native session and its metadata remain in process
-memory for the user-selected background grace period (default30 seconds,0–300).
-Revealed/generated byte arrays and UI/editor input are cleared immediately on
-background exit; lease epochs reject late operations. Pending unlock/create/save
-locks immediately. Manual lock, errors and ViewModel destruction close at once.
-An elapsedRealtime deadline is checked before foreground UI composition, including
-after device sleep. OS/process suspension can delay physical native cleanup until
-execution resumes. This is a deliberate user-requested convenience tradeoff;
-no keys or passwords are persisted to make the grace period survive process death.
-See [AUTO_LOCK.md](AUTO_LOCK.md).
+Sessions hold plaintext models and owner keys without permanent master copies.
+Manual lock/current-operation failure closes ownership; stale epochs discard late
+results. Stable unlocked sessions deliberately remain during background grace;
+pending create/unlock/save locks immediately. Native/JCA/provider work already
+running can finish before physical cleanup. No keys/passwords are persisted to
+resume grace after process death. See [AUTO_LOCK.md](AUTO_LOCK.md).
 
-## Уточнение 0.6.0: память и независимые копии
+After successful save, a copied file opens with the same matching local private
+key and package master. Ciphertext recovery preserves data after provider failure,
+not keys after phone/app-data loss. No plaintext, private package or intermediate
+v1 ciphertext enters `.pqv` copies/recovery. A late SAF write may complete with
+ciphertext but cannot admit stale state; a write not yet started is epoch-gated.
 
-Rust Session хранит расшифрованную модель и KEK32, исходную соль/KDF; постоянной
-копии master в Session больше нет. DEK создаётся временно заново при сохранении.
-KEK является пароль-эквивалентным секретом для соответствующего контекста:
-его утечка раскрывает старые/новые файлы с теми же salt/KDF/password. UI/IME и
-временные JNI/stack/библиотечные копии пароля не имеют абсолютной гарантии стирания.
-Background grace30секунд продолжает удерживать модель/KEK, пока deadline не истёк.
+Logs/fixtures use no real passwords or key values. No telemetry SDK, mandatory
+cloud or INTERNET permission is present; selected providers may be remote.
 
-Зашифрованная копия должна независимо переживать потерю телефона. Снимок только
-в RAM, app-private recovery или файл только на том же устройстве не решают эту
-угрозу. Нужны внешний доступный файл и master; recovery/escrow/backdoor отсутствуют.
-Отдельный snapshot/export UI удалён в0.6.4; сохранённый `.pqv` копируют файловым
-менеджером. Зашифрованный pending recovery допускает экспорт после блокировки,
-не удерживая native keys. Ошибки recovery не трогают source/pending. Новый файл
-не становится active до аутентификации; plaintext staging отсутствует.
-SAF может частично записать target; уже начатый write не имеет универсального
-отменяемого атомарного контракта. Проверка epoch запрещает запоздалое принятие
-результатов и проверяет отмену после provider reads перед ещё не начатой записью.
+## Evidence and outstanding acceptance
 
-Личные PQC-архивы пока только спецификация; локальный `.pqv` не содержит ML-KEM.
-Аудит и реальные Android instrumentation/release runtime проверки остаются нужны.
-
-## Optional biometric source implementation — 2026-12-07
-
-The local 204-byte encrypted slot contains a password-equivalent KEK record,
-not a fingerprint/template/hash. API30+ creation requests strong-biometric-only,
-per-use authentication and enrollment invalidation in Android Keystore. Both
-slot encryption and decryption use CryptoObject/auth-bound AES-GCM operations.
-A successful callback alone cannot release a session. Existing unconstrained
-aliases are rejected by KeyInfo policy checks; the old auxiliary alias is unused.
-
-Fresh master verification for the particular current vault precedes every new
-key/slot enrollment. Invalidation, missing keys, corruption, cancel or stale
-results never trigger automatic reconfiguration. The portable .pqv remains
-password-openable without the original phone; local slots are outside backup/export.
-Normal saves preserve salt/KDF/KEK, so a slot survives DEK rotation. Same-context
-authentic copies and older authentic files remain replayable: v1 has no stable
-UUID or monotonic rollback prevention.
-
-New biometrics are intended to invalidate the old key for a locked vault.
-**Actual enrollment invalidation and optimized APK runtime are unconfirmed**
-until the user runs real-device checks. Android permits all eligible previously
-enrolled strong biometrics, not a selected finger. A trusted APK/signature and
-Android integrity are required; modified APKs can steal master/material during
-legitimate use. OS/root compromise, an already opened session and physical erasure
-of all JVM/IME/compiler copies remain outside this mitigation. Background grace
-for an established session is unchanged; pending biometric work locks immediately.
-See [biometric format](BIOMETRIC_FORMAT.md),
-[device checks](BIOMETRIC_DEVICE_CHECKS.md) and [evidence](BIOMETRIC_VERIFICATION.md).
-
-Cancellation clears local request/input/lease state without waiting for Keystore
-or prompt Binder calls. Detached alias deletion and physical prompt cancellation
-are asynchronous cleanup attempts. Already-running native/JCA operations and
-platform copies finish/clean up on their own exits; local lock does not prove
-immediate physical erasure of all internal copies.
+[PQC_V2_VERIFICATION.md](PQC_V2_VERIFICATION.md) records fresh host Rust/NIST/JNI,
+JVM, build/lint and optimized static APK evidence. Instrumentation is compiled
+only; it and optimized release runtime have not run on an attached test device.
+Device lifecycle/provider/IME/memory behavior and professional review remain open.
+Historical biometric/release reports describe their old formats, not v2 acceptance.

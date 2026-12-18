@@ -1,107 +1,95 @@
-# Selected vault files (Android 0.2.0)
+# Selected vault files and local keys — Android 0.7.0
 
-The initial screen always offers Create and Open. CreateDocument lets the user
-choose a filename/directory for a new `.pqv` document; OpenDocument selects an
-existing PQVault file. Password entry follows selection. Cancelling the picker
-returns to the file actions without opening a native session.
+Unaudited prototype, synthetic data only. Main create/open/save supports only
+`.pqv` v2: mandatory ML-KEM-768 / AES-256-GCM and ML-DSA-65 signed key envelope.
+Previous development v1 rejects; no migration, conversion or password-only path.
 
-Opening never writes/reseals the file. Successful edits save to the selected
-document URI. Nonempty creation targets refuse overwrite. Read-only grants
-allow viewing but disable mutations. Older private-storage vaults remain
-available through an explicit legacy action and are not deleted/moved.
-Direct KDBX opening/import is not part of this change.
+## Selection and admission
 
-Only document-specific Android grants are requested; no broad storage permission.
-Providers may represent local, removable or user-selected remote storage. The
-application has no network permission or mandatory cloud service. Providers
-receive encrypted bytes, never master passwords or decrypted records. Grants
-can expire/be revoked. URI/name state lives in the ViewModel; cold starts return
-to Create/Open and do not persist password state.
+CreateDocument selects a new filename/directory; OpenDocument selects an existing
+file or copy. Cancel returns to file actions without a native session. New
+nonempty targets refuse overwrite. An explicit internal-file action remains,
+but old internal v1 files are unsupported and are not silently rewritten/deleted.
+Read-only grants permit viewing and disable mutations. KDBX import/open is not
+a product workflow.
 
-## Save failures
+Creation prepares a separate owner-key package from the master and requires fresh
+repeated input and verified atomic package persistence before native creation.
+Opening reads bounded v2 framing, extracts public recipient/signer fingerprints
+only as untrusted package-lookup hints, authenticates that package with the master,
+then verifies expected keys, envelope signature, AEAD and model. A copied file
+requires the same corresponding local private keys. No candidate becomes active
+before these checks; wrong/missing package/key/master, tampering or unknown format
+leaves the source unmodified and permits returning to the current document.
 
-Reads are bounded at16MiB+144bytes; Rust also validates the authenticated format,
-versions/algorithms and KDF. Before external reads/writes, pending ciphertext is
-atomically staged under app-private `files/vault-recovery/`. Previous ciphertext
-is staged when available. Both copies are encrypted; filenames use SHA256 URI IDs.
+Opening never reseals a file. Successful edits save to the selected URI. Only
+single-document SAF grants are requested, with no broad storage/INTERNET permission.
+A selected provider may be local, removable or remote. It receives ciphertext,
+not master, keys or plaintext records. Grants can expire. URI/name state lives in
+the ViewModel; cold starts do not restore passwords or unlocked sessions.
 
-The last-read ciphertext digest detects observed external changes and refuses
-overwrite while preserving pending local edits. Writes truncate explicitly and
-are read back/verified before success. Single-document SAF grants provide no
-universal atomic replacement or compare-and-swap. Another writer can race the
-check, and a partial/failed write can damage the selected file.
+## Owner-key persistence
 
-There is **no automatic rollback over unknown bytes**: third-party updates are
-left alone. Encrypted staging remains on failure and the native session locks.
-Recovery cleanup failures are reported separately after the provider write was
-verified; the saved document is not rolled back. Missing staging files are harmless,
-and a failed previous-copy cleanup leaves pending ciphertext available for recovery.
-Save recovered copy opens CreateDocument for a separate destination, exports
-pending ciphertext without a plaintext session, and then asks for its existing
-master password. Nonempty destinations refuse overwrite.
+`PqcKeyStorage` stores encrypted 320-byte `.pqkeys` packets under
+`noBackupFilesDir/pqc/`. Seeds/private keys remain Rust-owned. The package is
+protected by Argon2id → KEK → random DEK → AES-256-GCM, defaults 64 MiB/3/1, with
+bounded authenticated parameters. Staged bytes are read back, atomically moved,
+and final bytes verified against the freshly authenticated package/fingerprints
+and current epoch. Atomic move support is required; no unsafe rename fallback.
+Symlinks, nonregular/bounded-invalid files and overwrite/conflict failures reject.
 
-Re-selecting a damaged original URI after restart offers recovery when its
-staged copy exists. Discovery currently requires that original document URI;
-loss of the URI/app data is not a complete recovery workflow. Encrypted staging
-can remain after crashes/failed writes and should be treated as protected backups.
-CreateDocument may leave an empty placeholder if password entry is abandoned;
-externally selected documents are not automatically deleted.
+The packet stays outside `.pqv`, save recovery, Android backup, preferences,
+Bundles, clipboard and logs. Kotlin receives encrypted packet/public fingerprints/
+opaque handles, never private seeds. There is no key export/import or key-loss
+recovery workflow. Main biometric unlock is unavailable.
 
-## Lifecycle and validation
+## Verified saves and encrypted recovery
 
-NativeSessionLease owns pending password bytes, native handle and epoch outside
-the document mutex. Background exit immediately wipes pending master/entry input
-and invalidates registration. Android0.5.0 retains only a stable unlocked session
-for a configurable grace period (default30seconds); pending unlock/create/save
-still locks immediately. Manual lock is immediate. See AUTO_LOCK.md. Native handles register before provider persistence;
-late cancelled handles close. Native cleanup does not wait for provider IO; an
-in-flight bounded Rust operation can finish before its mutex permits close.
+Complete v2 reads are bounded at16,781,865bytes (16MiB plaintext model plus fixed
+framing/envelope/tag); Rust repeats framing and crypto checks. Every save has fresh
+DEK/nonces/generation ID and remains v2; no plaintext or intermediate v1 is staged.
+Pending ciphertext is atomically staged under `files/vault-recovery/`; previous
+ciphertext is retained when available. Filenames use SHA256 URI IDs.
 
-The UI composition is disposed onStop; secret state is never rememberSaveable.
-Edit callbacks release their captures before provider IO. Blocking providers can
-still delay file operations; no provider-specific timeout is promised. Physical
-erasure of all Java/Compose/IME/stack copies remains best-effort.
+A last-read digest refuses observed external-change overwrites while preserving
+pending edits. SAF writes explicitly truncate and require read-back verification.
+There is no universal atomic replacement/CAS/cancel contract: another writer can
+race the check, or a partial provider write can damage the selected document.
+Unknown bytes are never automatically rolled back. Save failure retains encrypted
+staging and locks the native session. Cleanup failure after verified save is
+reported separately, without rollback; missing staging is harmless.
 
-JVM tests use real temporary files, interrupted/unavailable writers, conflicts,
-encrypted recovery/export, read-only/nonempty targets and a real Kotlin JNI/Rust
-encrypted roundtrip. Lease tests cover pending erasure, stale registration and
-native close while a controlled file writer remains blocked. Android tests cover
-startup actions, cancellation, background clearing and legacy preservation;
-they are compiled, with device execution/provider UX QA still required.
+After **Зберегти**, copy the saved `.pqv` with a file manager. There is no separate
+ordinary backup-export button/snapshot. Unfinished editor input is excluded.
+`exportRecovery` writes pending v2 ciphertext to a separate empty destination with
+verified read-back, without an unlocked model or private package. It does not
+change source or remove source pending recovery. Partial/read-back failures are
+not success. Reselecting the original URI after restart can discover staging;
+losing URI/app data is not a complete recovery workflow.
 
-## Копии и восстановление — Android0.6.4
+**File copies and recovery preserve data, not missing private keys.** The same
+local key package and its master are required to reopen. Losing the package/phone
+or deleting app data can lose access to every copy. File plus master alone cannot
+restore keys; moving a file to another device does not provide its private key.
 
-Отдельная кнопка экспорта копии, её picker, snapshot и callbacks удалены.
-После завершённого «Зберегти» пользователь копирует выбранный `.pqv` файловым
-менеджером. Незавершённый редактор в файл не включается.
+## Lifecycle and verification limits
 
-`exportRecovery` сохраняет pending ciphertext в отдельное пустое назначение
-через существующий create-only/проверяемый save и encrypted staging. Он не
-меняет source и не удаляет source pending recovery. Отказ/partial write/read-back
-mismatch не считается успехом. Проверка epoch после блокирующих чтений отменяет
-ещё не начатую запись; уже переданный провайдеру write может завершиться после
-lock. Универсального атомарного cancel/CAS/rename у SAF нет. Recovery при отмене
-сохраняется. Запоздалые callback не меняют active location и не открывают UI.
+`NativeSessionLease` owns pending master bytes, key/vault handles and epoch outside
+the document mutex. Returned positive keys register before cancellation boundaries;
+create/unlock consumes them once. Stale/failing operations close still-owned
+outputs. Background exit clears input/reveal state immediately; pending create/
+unlock/save locks immediately. Established sessions hold model/PQC keys for the
+configured0–300second grace (default 30). Manual lock is immediate.
 
-OpenDocument, legacy и экспорт recovery выбирают **кандидата**. Active location
-меняется после успешных native unlock/проверки модели; раньше исходник не
-перезаписывается. При ошибке/повреждении/неверном пароле доступен возврат к
-прежнему документу. SAF callbacks доставляются VM после открытия foreground gate;
-URI не является секретом, пароли в callbacks/Bundles отсутствуют.
+Epoch checks after provider reads prevent not-yet-started writes and late state
+admission. Already-started provider writes can finish with ciphertext after lock.
+Native cleanup does not wait for provider IO, though already-running bounded native
+work can delay physical close. The independent cleanup scope survives ViewModel
+clearing for late native results. UI composition is disposed onStop; secrets are
+not rememberSaveable. Physical JVM/Compose/IME/stack erasure is best-effort.
 
-Независимая копия `.pqv` и master нужны на другом совместимом устройстве,
-без прежнего Keystore. Копия только на потерянном телефоне не помогает.
-Забытый master восстановить нельзя. Место выбирает пользователь; приложение
-не имеет INTERNET permission/аккаунтов/сервиса синхронизации.
-
-Старая копия после библиотечной смены master требует прежний пароль: байты
-снимка не меняются вместе с рабочим файлом. Нужна новая проверенная копия
-с новым паролем; прежний пароль нужен, пока нужны старые копии.
-
-## Интерфейс0.6.1
-
-Дублирующие кнопки «Відновити з копії» удалены со стартового экрана и из настроек.
-Зашифрованная резервная копия открывается через единственную «Відкрити файл»;
-проверка кандидата и защита исходного файла остаются прежними. Подсказка под
-действием объясняет открытие копии. «Зберегти відновлену копію» после неудачной
-записи сохраняется; обычный экспорт текущего ciphertext удалён в0.6.4.
+Host JVM tests cover actual files/JNI, provider failure/conflict/read-only/nonempty
+cases, key/package authorization, lease races, recovery and copied-file reopening.
+Instrumentation is compiled only, not device-executed. Provider UX/lifecycle and
+optimized release runtime acceptance remain open; see
+[PQC_V2_VERIFICATION.md](PQC_V2_VERIFICATION.md).

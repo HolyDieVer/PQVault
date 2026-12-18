@@ -2,179 +2,122 @@
 
 [English](README.md) · [Українська](README.uk.md) · [Español](README.es.md) · [中文](README.zh.md)
 
-An offline Android password-vault prototype with a Kotlin/Jetpack Compose UI
-and a Rust cryptographic core connected through JNI.
+Offline Android password-vault prototype: Kotlin/Jetpack Compose UI and a Rust
+cryptographic core connected through JNI. The UI is Ukrainian.
 
-**Unaudited prototype. Synthetic test data only. Do not store real passwords
-until an independent security audit.**
+**Unaudited prototype. Synthetic data only. Do not store real passwords before
+an independent security audit.**
 
 ## Current version
 
-Android **0.6.4-biometric-fix-prototype**, `versionCode=11`. Android 26+; arm64-v8a,
-armeabi-v7a, x86 and x86_64 (universal and per-ABI APKs);
-compile/target SDK 35. Release builds use R8 and resource shrinking.
+Android **0.7.0-pqc-prototype**, `versionCode=12`, Android 26+; compile/target
+SDK 35. Universal and arm64-v8a, armeabi-v7a, x86, x86_64 APKs use R8 and resource
+shrinking. Main create/open/save now require the local PQC v2 scheme.
 
-This development build corrects biometric key-policy validation, adds safe
-failure-stage diagnostics and shorter messages, and removes the separate backup
-export workflow. Copy a saved `.pqv` with a file manager and open it through
-**Відкрити файл**. Save-failure recovery remains available.
+The app supports SAF `.pqv` files and an explicit app-private-file action,
+search, entry/category CRUD, offline icons, themes, temporary password reveal,
+sensitive clipboard copying, a native password generator and verified encrypted
+saves with recovery staging. Background auto-lock defaults to 30 seconds,
+configurable 0–300; manual lock is immediate. There are no accounts, compulsory
+cloud services or INTERNET permission. A selected SAF provider can store files
+remotely. Main-vault biometric unlock is unavailable in this version.
 
-The app supports:
+## Local PQC protection
 
-- Creating and opening encrypted `.pqv` files through Android Storage Access
-  Framework (SAF), plus opening the previous app-private vault.
-- Master-password unlock, search, viewing, adding/editing/deleting entries,
-  category-based groups, offline vector icons, and light/dark themes.
-- Background auto-lock: 30 seconds by default, configurable 0–300;0 locks
-  immediately. Manual locking is immediate.
-- Temporarily revealing passwords, copying hidden passwords with a sensitive
-  clipboard hint and a 30-second best-effort cleanup attempt.
-- A native password generator, verified encrypted saves and save-failure recovery.
+Every main `.pqv` v2 save uses **ML-KEM-768 + AES-256-GCM**, with an **ML-DSA-65**
+signed key envelope. AES encrypts all model data; ML-KEM protects a fresh random
+DEK. New saves have fresh DEKs, nonces and generation IDs. Authenticated context
+binds the envelope to the header and ciphertext. Unknown versions/suites,
+tampering, missing/wrong keys and the previous development v1 format reject.
+There is no v1 reader, migration, password-only bypass or crypto fallback.
 
-The application UI is Ukrainian. There are no accounts, mandatory network
-connections or cloud service. The development source adds optional biometric
-unlock on Android 30+; actual Keystore/device acceptance remains unconfirmed.
-The app has no INTERNET permission. A SAF provider chosen by the user may itself store documents remotely.
+Private keys stay outside `.pqv` in a separate, encrypted **320-byte** owner-key
+package under `noBackupFilesDir/pqc/`. The master password protects this package
+using Argon2id → KEK → random DEK → AES-256-GCM; defaults remain 64 MiB/3/1.
+Creation requires fresh repeated password verification and verified atomic
+package persistence before creating the vault. Kotlin sees encrypted packages,
+public fingerprints and opaque handles; Rust owns seeds/private keys.
+Fingerprints from an untrusted file are only lookup hints, never identity trust.
 
-## Local protection and session keys
+An unlocked Rust session holds the plaintext model and owner keys, without a
+permanent master-password copy. Lock invalidates pending operations and closes
+key/vault handles. During the configured background grace, these secrets remain
+in memory. Erasure is best-effort across Rust, JVM, compiler, IME and OS copies.
 
-Local `.pqv` protection uses **Argon2id → KEK → random DEK → AES-256-GCM**.
-The default KDF cost is 64 MiB, 3 iterations, 1 lane. File parsers and KDF costs are
-bounded; both header layers, including payload length, are authenticated.
-Local format **v1 uses KEM=0 and signature=0**.
+## Copies and lost keys
 
-An unlocked Rust session holds the decrypted model and a working KEK, together
-with its salt/KDF context. It no longer retains a permanent master-password copy.
-Each save generates a fresh temporary DEK and fresh nonces and rebuilds both
-AAD layers. Session saves retain the original salt and KDF parameters. Opening
-an old vault does not automatically rewrite or migrate it.
+Finish **Зберегти**, then copy the saved `.pqv` with a file manager. The copy
+retains the complete v2 envelope and opens with the **same corresponding local
+private key**, unlocked using its package master password. It contains no private
+seed, password-wrapped DEK bypass or intermediate v1 ciphertext. Recovery staging
+and recovery-copy export also contain v2 ciphertext; they do not include keys.
+There is no separate ordinary backup-export button.
 
-The KEK remains a sensitive, password-equivalent secret for its context.
-Removing the stored password does not protect unlocked memory from a compromised
-OS/root. Buffer erasure is best-effort; platform Strings, IME and temporary copies
-may remain. The unused auxiliary Keystore provisioning has been removed.
-The separate biometric path uses a local encrypted KEK slot with a new
-strong-biometric-only, per-use Keystore key. Fresh master-password verification
-is required for each enrollment or reconfiguration; adding biometrics invalidates
-the old key. The slot is excluded from portable exports and Android backup.
-See the [biometric format](docs/BIOMETRIC_FORMAT.md)
-and [manual device checks](docs/BIOMETRIC_DEVICE_CHECKS.md). This policy still
-needs real-device confirmation.
+**Losing the local key package, deleting app data or losing the phone can make
+all copies inaccessible. A `.pqv` copy and master password alone cannot recover
+the private keys.** This release has no key export/import, migration, escrow or
+key-loss recovery workflow. Do not assume that moving a file to another device
+provides the matching key. Saved copies exclude unfinished editor input.
 
-## Backups and losing a phone
+Failed saves preserve encrypted pending/previous recovery. Recovery uses a
+separate empty destination and verified read-back, retaining source pending data.
+Candidates become active only after key/package, signature, AEAD and model
+validation. SAF has no universal atomic write/cancel/CAS contract; a provider
+write already started may finish with ciphertext after lock.
 
-Finish **Зберегти**, then copy the selected `.pqv` with a file manager to an
-independent location. Unfinished editor input is excluded from the saved file.
-The application has no separate backup button, picker or retained snapshot.
-If a save fails, encrypted pending/previous staging and recovery-copy export
-remain available. Recovery requires a separate empty destination and read-back
-verification; it preserves the original pending recovery copy. Restored
-files remain candidates until password, AEAD and model checks succeed; the
-current file is not overwritten. SAF does not provide universal atomic writes
-or cancellation; an already-started provider write can finish after locking.
+## Security scope
 
-**A backup only on the same phone does not protect against losing that phone.**
-Keep an independent copy of the file and its master password. Open the file on
-another compatible device using **Відкрити файл**.
-The previous phone's Keystore is not required. A forgotten master password
-cannot currently be recovered. An old snapshot still needs the password used
-when that snapshot was created, even after the live vault's password changes.
+For a stolen `.pqv` alone, decryption requires the private ML-KEM key absent from
+that file. If the attacker also steals the encrypted key package, a weak master
+can be guessed offline. A KDBX vault with a separate keyfile offers an analogous
+additional factor; this prototype makes no blanket superiority claim.
+Static KEM keys provide no forward secrecy. Authentic old files can be replayed;
+generation IDs do not prevent rollback. OS/root compromise and open memory remain
+outside this protection. The composition and libraries are unaudited; final NIST
+algorithms/vector checks do not establish FIPS module validation.
 
-## Post-quantum scope
+Rust/JNI recipient transfer remains a library API without identity enrollment,
+revocation or sharing UI. Hybrid KEM, SLH-DSA, Autofill and synchronization are
+not implemented. The earlier [personal-archive proposal](docs/PERSONAL_PQC_BACKUP_SPEC.md)
+is historical; its key-package layout was reused, not its recovery workflow.
 
-The Rust/JNI libraries implement final **ML-KEM-768** and **ML-DSA-65** for
-recipient vault transfer. 135 independent cases from final NIST vectors have been
-checked. This is not FIPS certification or an independent audit.
-
-There is no complete user-facing identity/key-management or sharing workflow.
-ML-KEM is not part of the local password-protected `.pqv` format, and we do not
-claim post-quantum protection for the whole application.
-
-Personal owner-key backups are a **proposal only**:
-[Personal PQC backup specification](docs/PERSONAL_PQC_BACKUP_SPEC.md).
-It covers independent private-key backups and restoration after phone loss;
-no new archive format or master-password bypass is implemented in this APK.
-
-## Build and test
-
-The development host is Arch Linux ARM inside Oma Launcher under proot, without
-systemd, Docker or kernel/binfmt setup. Build scripts use native ARM Clang with
-the official Android NDK sysroot and isolated QEMU tools where needed; they do
-not replace ARM system libraries with x86 binaries.
+## Build and verification
 
 ```bash
 bash scripts/check.sh
 bash scripts/build-apk.sh
 ```
 
-Prepare the pinned tools as described in [Development](docs/DEVELOPMENT.md).
-Release output: `android/app/build/outputs/apk/release/app-universal-release.apk`,
-plus `app-{arm64-v8a,armeabi-v7a,x86,x86_64}-release.apk` in the same directory.
-Debug universal output: `android/app/build/outputs/apk/debug/app-universal-debug.apk`.
-Published builds: [GitHub Releases](https://github.com/HolyDieVer/PQVault/releases).
+Pinned tools and ARM/proot instructions: [Development](docs/DEVELOPMENT.md).
+Builds use native ARM Clang plus the official NDK sysroot and isolated QEMU tools;
+ARM system libraries are not replaced. `build-apk.sh` uses optimized host JNI
+only for JVM tests, with unchanged source, crypto parameters and production APIs.
+Release output: `android/app/build/outputs/apk/release/app-universal-release.apk`
+and `app-{arm64-v8a,armeabi-v7a,x86,x86_64}-release.apk`; debug output:
+`android/app/build/outputs/apk/debug/app-universal-debug.apk`.
 
-The 0.6.4 development verification covers77 Rust tests, actual host JVM/JNI
-smoke and89 unique JVM scenarios on each debug/release classpath. Every optimized
-release APK retains15 JNI signatures/exports,15 explicit byte-array wipe paths,
-all expected ABI/ELF alignment checks, the ViewModel factory and exact ISC notice;
-five damaged DEX variants reject. Debug/release lint has no errors.
+Actual final commands, counts, APK hashes and limits:
+[PQC v2 verification](docs/PQC_V2_VERIFICATION.md). Instrumentation is compiled
+only; neither instrumentation nor optimized APK runtime was executed on a device.
+No automated installation was performed. Device acceptance and independent review
+of framing/JNI/storage/crypto composition remain open before real data.
 
-**Android instrumentation has only been compiled. It has not been executed on
-a device, and the optimized APK has not been run on a device.** JVM classfile
-and static DEX checks are not device execution or proof of physical erasure.
-Historical release evidence: [0.6.3 report](docs/APK_0.6.3_VERIFICATION.md).
-Current bugfix evidence: [biometric bugfix report](docs/BIOMETRIC_BUGFIX_VERIFICATION.md).
+Dependencies remain pinned: Rust 1.94.0, Gradle 8.11.1, AGP 8.9.2, Kotlin 2.1.20,
+SDK 35/NDK r27d; `argon2`0.5.3, `aes-gcm`0.10.3, `ml-kem`0.3.4, `ml-dsa`0.1.2,
+`hkdf`0.12.4, `sha2`0.10.9, `zeroize`1.8.2, `keepass`0.18.5. Lockfiles/checksum
+metadata are versioned. APK bit-for-bit reproducibility is not claimed. APKs use
+a development signer, not a production release key; different host certificates
+cannot update each other in place. Uninstalling loses private keys/recovery.
 
-## Repository
+## Documentation
 
-The [local SonarQube review](docs/LOCAL_SONAR_REVIEW.md) records code fixes,
-explicitly reviewed findings and the tested limits without cloud analysis.
-The [cloud workflow](docs/SONARQUBE.md) is configured; the recorded main analysis
-still refers to the earlier revision. These biometric/Sonar fixes need a fresh
-analysis of the published corrected commit. Coverage reports are not imported;
-a passing gate is not a security audit. See [current verification](docs/BIOMETRIC_VERIFICATION.md).
+- [Crypto specification](docs/CRYPTO_SPEC.md), [local v2 layout](docs/LOCAL_PQC_V2_SPEC.md),
+  [threat model](docs/THREAT_MODEL.md), [architecture](docs/ARCHITECTURE.md).
+- [File storage/recovery](docs/FILE_STORAGE.md), [auto-lock](docs/AUTO_LOCK.md),
+  [password tools](docs/PASSWORD_TOOLS.md), [icons](docs/ICON_LICENSES.md), [R8](docs/R8.md).
+- [KDBX compatibility](docs/KDBX_COMPATIBILITY.md), [PQC dependencies/vectors](docs/PQC_DEPENDENCIES.md),
+  [security explanation](docs/HOW_IT_WORKS_AND_SECURITY_RU.md).
 
-| Directory | Purpose |
-|---|---|
-| `crates/pqvault-core` | Entries, categories, CRUD and password generation |
-| `crates/pqvault-crypto` | Argon2id, AES-256-GCM and secret-key ownership |
-| `crates/pqvault-format` | Bounded authenticated local format v1 |
-| `crates/pqvault-pqc` | ML-KEM/ML-DSA recipient transfer |
-| `crates/pqvault-kdbx` | Migration with explicit compatibility/loss reporting |
-| `crates/pqvault-ffi` | Native sessions and JNI boundary |
-| `android` | Kotlin, Jetpack Compose and Material 3 application |
-| `scripts`, `tests`, `docs` | Build/verification, synthetic fixtures and specifications |
-
-Dependencies are pinned: Rust 1.94.0; Gradle 8.11.1; AGP 8.9.2; Kotlin 2.1.20;
-SDK 35/NDK r27d; `argon2`0.5.3, `aes-gcm`0.10.3, `ml-kem`0.3.4,
-`ml-dsa`0.1.2, `hkdf`0.12.4, `sha2`0.10.9, `zeroize`1.8.2,
-`keepass`0.18.5. Lockfiles and verification metadata are versioned.
-Bit-for-bit APK reproducibility is not claimed. Current prototype APKs use a
-development signer; private signing keys and local vaults are not published.
-The 0.6.3 release uses the same development signer as GitHub 0.6.2, allowing
-in-place updates from that build. It differs from the earlier phone-built 0.6.1 APK. Android
-cannot update between those certificates in place. Keep a verified external
-encrypted backup and its master password before switching builds; uninstalling
-deletes app-private vault/recovery data.
-
-## Documentation and limits
-
-- [Architecture](docs/ARCHITECTURE.md), [threat model](docs/THREAT_MODEL.md),
-  [crypto specification](docs/CRYPTO_SPEC.md).
-- [File storage/recovery](docs/FILE_STORAGE.md),
-  [working-key design](docs/LOCAL_BACKUP_AND_KEYS.md).
-- [Auto-lock](docs/AUTO_LOCK.md), [password tools](docs/PASSWORD_TOOLS.md),
-  [icon licenses](docs/ICON_LICENSES.md), [R8](docs/R8.md).
-- [UI motion](docs/UI_MOTION.md): animations included since 0.6.3 and their security constraints.
-- [KDBX compatibility](docs/KDBX_COMPATIBILITY.md),
-  [PQC dependencies/vectors](docs/PQC_DEPENDENCIES.md).
-- [Security explanation](docs/HOW_IT_WORKS_AND_SECURITY_RU.md).
-
-There is no protection against replaying an older authentic vault. Provider
-failures, process suspension, malicious keyboards/accessibility services and
-OS/root compromise remain important limits. Autofill, synchronization, hybrid
-KEM and SLH-DSA are not implemented. Biometric enrollment/invalidation and
-optimized APK runtime need device validation; source/build checks are documented
-in [the biometric verification report](docs/BIOMETRIC_VERIFICATION.md).
-
-License: [MIT](LICENSE). Icon/brand notices are documented separately.
+Historical release evidence remains in its versioned reports. Published releases:
+[GitHub Releases](https://github.com/HolyDieVer/PQVault/releases).
+License: [MIT](LICENSE); icon/brand notices are documented separately.

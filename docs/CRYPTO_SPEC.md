@@ -1,187 +1,123 @@
-# Cryptographic specification — prototype v1
+# Cryptographic specification — local PQC v2 prototype
 
-No production or audit claim. Algorithm implementations follow published
-standards; the application's file and transfer protocols require independent review.
-No automatic fallback, self-designed cipher or experimental hybrid combiner.
+Android 0.7.0-pqc-prototype/versionCode=12. Unaudited; synthetic data only.
+Published primitives do not establish an audited application protocol or FIPS
+module validation. Dependencies and exact transfer-domain constants remain pinned
+in [PQC_DEPENDENCIES.md](PQC_DEPENDENCIES.md).
 
-## Local protection
+## Main vault KEM–DEM
 
-1. Generate independent random salt16, DEK32 and two distinct nonce12 values
-   through fallible OS entropy.
-2. Argon2id v0x13 derives KEK32 from the nonempty master-password byte sequence.
-   Defaults: 65536 KiB, 3 iterations, 1 lane. Parameters are authenticated in
-   the file and validated before allocation. Parser ranges: 8192–131072 KiB,
-   1–10 iterations, 1–4 lanes. Lower accepted values are compatibility limits,
-   not the recommendation for new user vaults.
-3. AES-256-GCM encrypts the DEK under KEK with the wrapping nonce and base-header
-   AAD, producing32 ciphertext bytes +16 tag bytes.
-4. AES-256-GCM encrypts the serialized vault under DEK with the body nonce and
-   the entire header (including wrapped DEK) as AAD. Authentication completes
-   before JSON is parsed. Master bytes are not Unicode-normalized silently.
+The only main create/open/save scheme is ML-KEM-768 / ML-DSA-65 / HKDF-SHA-256 /
+AES-256-GCM. Generate independent owner KEM and signing keys with fallible OS RNG.
+Private keys never occur in `.pqv`. For each save, validate/serialize the model in
+a bounded zeroizing buffer and generate a fresh DEK32, body nonce12 and
+generation_id32. Encrypt the complete model under AES-256-GCM with header68 as
+AAD. Encapsulate to the owner's public KEM key using the existing `share_dek`
+envelope and sign it with the owner's ML-DSA key. Its application context is:
 
 ```text
-Master password → Argon2id → KEK → decrypt wrapped DEK
-                                        ↓
-                                  AES-256-GCM → Vault
+SHA256(ASCII("pqvault/local-vault/v2\0") || header68 || SHA256(ciphertext))
 ```
 
-Secret keys, decrypted JSON, Argon2 work memory and model Strings use Zeroize
-where supported. Plaintext serialization reserves its bounded capacity to avoid
-Vec reallocations freeing earlier plaintext copies. These measures are best-effort;
-THREAT_MODEL.md lists unavoidable copies and dependency scratch limitations.
+The fixed-length context binds outer metadata and ciphertext to the signed
+`PQVTRN01` envelope. Its HKDF salt/info, wrapping AES AAD and ML-DSA context
+are unchanged from PQC_DEPENDENCIES.md. This is an application protocol using
+standard primitives, not a claimed HPKE construction.
 
-## Local wire format
+## Main wire format
 
-Little-endian fields, exactly one ciphertext body, no trailing bytes:
+All integers are little-endian; one envelope and one body, no trailing bytes.
 
 | Offset | Bytes | Value |
 |---|---:|---|
-|0|8|ASCII `PQVAULT` followed by NUL|
-|8|2|format version1|
-|10|2|scheme1 (password-wrapped DEK)|
-|12|2|cipher1 (AES-256-GCM)|
-|14|2|KDF1 (Argon2id v19)|
-|16|2|KEM0 (absent in local scheme)|
-|18|2|signature0 (absent in local scheme)|
-|20|4|Argon2 memory KiB|
-|24|4|Argon2 iterations|
-|28|4|Argon2 parallelism|
-|32|16|salt|
-|48|12|wrapping nonce|
-|60|12|body nonce, different from wrapping nonce|
-|72|8|body ciphertext length, including GCM tag|
-|80|48|wrapped DEK and GCM tag|
-|128|variable|encrypted JSON and GCM tag|
+|0|8|`PQVAULT` + NUL|
+|8|2|version2|
+|10|2|cipher1 (AES-256-GCM)|
+|12|12|body nonce|
+|24|4|envelope length4565|
+|28|8|body ciphertext length including tag16|
+|36|32|generation_id|
+|68|4565|`PQVTRN01`, version1, suite1|
+|4633|variable|encrypted model and tag16|
 
-Wrapping AAD=bytes0–79; body AAD=bytes0–127. Maximum plaintext16 MiB,
-maximum file16 MiB+144 bytes. Empty/truncated files, invalid IDs, impossible
-lengths, forbidden KDF costs and unknown algorithms/versions reject before KDF.
-Untrusted header inspection is not authentication.
+Suite1 is ML-KEM-768 / ML-DSA-65 / HKDF-SHA-256 / AES-256-GCM. Minimum framing
+4649bytes; maximum plaintext16MiB and complete file16,781,865bytes. There is no
+password-wrapped main-file DEK, private seed or intermediate v1 layer.
 
-## Password changes and migration
+Check size/magic/version/cipher/envelope length/exact body length before expensive
+crypto. Authenticate the local package, obtain expected owner public keys, check
+recipient/signer fingerprints and signature, decapsulate and verify wrapping/body
+AEAD before parsing/admitting a model/session. File fingerprints are untrusted
+lookup hints. A public KEM key alone never authorizes a forged vault. Correct-length
+invalid KEM ciphertext retains standard implicit rejection; its pseudosecret
+cannot release a DEK without successful AEAD. Wrong/missing keys, modified bytes,
+unknown suites and old development v1 reject without fallback or migration.
+Opening a file never reseals it automatically.
 
-`change_password` authenticates the old file and retains its DEK. A fresh salt
-and two fresh nonces rewrap the DEK and reencrypt the body because its AAD changes.
-The caller receives a new complete file; the source is untouched. JNI normal saves in Android0.6.0 use the working-key lifecycle described below.
+## Separate owner-key package
 
-Future algorithm migrations must write a separate destination, keep a backup,
-validate every retained record and new crypto configuration, and require explicit
-user confirmation. No migration implementation exists; unknown IDs fail closed.
-An authentic old file can still be replayed: monotonic rollback detection is absent.
+Android stores only encrypted 320-byte packages in `noBackupFilesDir/pqc/`, outside
+`.pqv`, recovery, Android backup, Bundles, preferences, clipboard and logs.
+`PQKEYB01` header128 wraps a random DEK; body176 plus tag16 contains `PQKEYS01`,
+schema1/KEM1/signature1/reserved0, KEM seed64, signing seed32 and two SHA256 public
+fingerprints. The exact reused packet layout is in
+[PERSONAL_PQC_BACKUP_SPEC.md](PERSONAL_PQC_BACKUP_SPEC.md); that archive/recovery
+proposal is historical and its product workflow is not implemented.
 
-## Сессия без постоянного мастер-пароля — 0.6.0
+A nonempty master byte sequence is not silently Unicode-normalized. Argon2id
+v0x13 derives KEK32 with independent random salt16; defaults 65536 KiB/3/1,
+accepted bounds 8192–131072KiB,1–10 iterations,1–4 lanes, checked before allocation.
+AES-256-GCM wraps DEK32 using nonce12 and header0–79 AAD, then encrypts body176
+with a different nonce12 and header0–127 AAD. Magic is authenticated, never patched
+after encryption. After authentication restore keys and recompute both public
+fingerprints before accepting the packet. Lower KDF limits are parser bounds,
+not recommendations. A weak master remains guessable if the package is stolen.
 
-`open_session` возвращает модель и непрозрачный `VaultKey` только после полной
-аутентификации заголовка, тела и проверки модели. `VaultKey` хранит KEK32
-(SecretKey/Zeroizing), исходную salt16 и исходные допустимые KDF-параметры.
-Пароль не сохраняется в Session; VaultKey не клонируется/не сериализуется/не логируется.
-Узкий opt-in biometric API выдаёт временный binary KEK только после fresh master
-и проверки контекста текущей сессии; на диске он хранится лишь зашифрованным.
-При создании KEK выводится один раз из пароля и новой соли; значения по умолчанию
-не меняются. При открытии сохраняются параметры старого файла, без автоматической
-смены KDF или перезаписи исходника.
+Creation uses fresh repeated master input and verified staged/final read-back
+plus atomic move before the vault is created. Rust owns seeds/keys; Kotlin holds
+only ciphertext, public fingerprints and opaque handles. Key handles are bounded,
+consumed once by create/unlock/receiveShare and closed on failed admission.
 
-Каждый session save генерирует новый DEK32 и новые wrapping/body nonce12,
-строит header0–79 с актуальной payload length, шифрует новый DEK под KEK,
-затем тело под DEK с AAD0–127. Соль/KEK при session save остаются прежними.
-DEK/JSON нужны временно и zeroizing; постоянные данные сессии — модель и KEK.
-Только DEK или прежний wrapped DEK были бы недостаточны: v1 wrapping AAD включает
-меняющуюся длину и body nonce. Независимый `seal` и `change_password` сохраняют
-свежую соль; `change_password` сохраняет исходный DEK по прежнему контракту.
+## Session, copies and lifecycle
 
-Wire format остаётся **v1**, KEM0/signature0; читатель0.5.1 с той же моделью может открыть новые
-файлы. Миграция не требуется. Утечка KEK даёт доступ к файлам под этим контекстом;
-удаление пароля не защищает открытую память от root/OS. Nonce случайные96бит,
-уникальность вероятностная; режим не предназначен для неограниченного числа
-обёрток под одним KEK. Очистка памяти best-effort, в том числе для временных
-парольных Strings/IME и копий библиотек. См. LOCAL_BACKUP_AND_KEYS.md.
+Sessions retain plaintext models and PQC owner keys, not permanent master copies
+or password-equivalent working KEKs. Every save uses fresh temporary DEK/nonces/
+generation ID. JNI secret inputs and native buffers are wiped on success and
+failure; lease epochs reject stale results and close key/vault handles. The
+established-session background grace0–300seconds (default 30) retains these
+secrets; pending operations/manual lock invalidate immediately. Physical erasure
+is best-effort across platform/dependency/stack/IME copies.
 
-## Recipient key exchange
+Copying a successfully saved `.pqv` preserves its v2 protection and requires the
+same private keys. Neither the copy nor encrypted save recovery carries keys.
+There is no key export/import, loss recovery, v1 support or main biometric unlock.
+Deleting app data can destroy access to every copy. Static KEM gives no forward
+secrecy; authentic older files remain replayable. generation_id is not monotonic
+rollback protection.
 
-The PQC component implements final FIPS 203 ML-KEM-768, not draft Kyber. It is
-used to encapsulate a shared secret for a recipient, then derive a32-byte wrapping
-key through HKDF-SHA-256 (RFC5869) with protocol domain separation and recipient/
-context binding. AES-256-GCM wraps a DEK; ciphertext, public metadata and a sender
-signature form the transfer envelope. ML-KEM alone does not authenticate senders.
+## Recipient transfer library
 
-Sender authentication is final FIPS 204 ML-DSA-65 where available. Verification
-requires an externally trusted sender public key, never trust-on-first-use of a
-key embedded in an attacker-controlled envelope. Signature/AAD cover transfer
-metadata and encrypted key; malformed or modified input fails before releasing
-the DEK. Exact supported APIs, domain labels, key lengths and NIST vector
-provenance are specified in PQC_DEPENDENCIES.md and the source.
+JNI `share(J[B[B[B)[B` encrypts an actual validated model under a fresh transport
+DEK. `receiveShare([B[B[B[BJ)J` authenticates it and consumes destination owner
+keys; the received session saves using the main v2 scheme. It does not accept a
+new password-only destination. Sharing/identity enrollment/revocation UI and
+network transport are not implemented.
 
-ML-KEM's implicit rejection of a same-length invalid ciphertext intentionally
-returns a pseudorandom secret instead of a validity oracle. An envelope GCM tag
-or signature then fails, so that secret cannot release a protected DEK. Invalid
-lengths/public-key encodings must fail before library conversions.
+Outer transfer framing remains `PQSHARE\0`, version1/cipher1, nonce12 at12,
+envelope length4565 at24, ciphertext length at28, header36. Payload AAD is
+header36, plaintext limit16MiB. Expected context:
 
-The bootstrap does not implement sender identity enrollment, revocation, replay
-tracking, network transport, sharing UI or persisted PQC identity recovery.
-PQC library functions and integration tests do not make those product workflows
-available automatically. Transfer contexts must be unique to their application
-purpose and bound to the expected recipient/vault; no forward-secrecy claim for
-static receiver keys. Keep key material out of logs.
+```text
+SHA256(ASCII("pqvault/vault-transfer/v1\0") || caller_context32 || header36 || SHA256(payload_ciphertext))
+```
 
-## Whole-vault transfer framing
+The trusted sender public key comes from the caller, never an attacker-controlled
+envelope. Unknown formats, lengths, context, sender/recipient or tampering reject
+before session admission. Transfer version1 is distinct from rejected main `.pqv`
+v1. No forward-secrecy or identity-provisioning claim is made.
 
-JNI `share`/`receiveShare` and SessionStore encrypt an actual vault with a fresh
-random transport DEK, then authenticate and wrap that DEK using the PQC envelope.
-The receiving session is saved under the recipient's new master password; the
-sender's master password is never transmitted. Identity enrollment is a caller
-responsibility; the Compose UI does not currently expose these library APIs.
-
-Outer framing: bytes0–7=`PQSHARE\0`; u16 version1 at8, cipher1 at10,
-nonce12 at12, u32 wrapped-envelope length4565 at24, u64 payload ciphertext
-length at28; header size36. A complete PQC DEK envelope follows, then the
-AES-256-GCM ciphertext body. All integers are little-endian. Payload AAD is
-the36-byte header. Plaintext is bounded at16MiB and models are validated.
-
-The expected PQC context is derived as
-`SHA256(ASCII("pqvault/vault-transfer/v1\0") || caller_context32 || header36 || SHA256(payload_ciphertext))`.
-All inputs have fixed size after the domain label. This binds the sender's
-signature to the outer metadata/body and the caller's expected purpose. Recipient
-verification never obtains identity trust from the envelope. Unknown versions,
-inconsistent lengths, trailing data, altered context/body or wrong sender/recipient
-fail before a session is created. This is a documented application protocol using
-standard primitives, requiring specialist review; it is not claimed to be HPKE.
-
-## Hybrid and alternative signatures
-
-SLH-DSA (FIPS205) has a separate reserved interface and is not implemented.
-Hybrid exchange must use independent ML-KEM and classical secrets with a vetted
-published combiner and its exact domain separation/test vectors. The intended
-candidate is the CFRG X-Wing construction (ML-KEM-768 + X25519), subject to its
-current publication status and library audit. It is not the naïve XOR of secrets
-and not an ad-hoc concatenation passed into a KDF. Hybrid operations return
-Unsupported until a reviewed implementation and final standard are selected;
-no experimental construction protects user data here.
-
-Личные PQC-архивы одного владельца: [предложенная спецификация](PERSONAL_PQC_BACKUP_SPEC.md), пока без реализации.
-
-## Local biometric slot — 2026-12-07
-
-The portable v1 bytes, password KDF and both AEAD layers remain unchanged.
-biometricEnroll(J[B[B)[B validates the current KEK/file wrapper and freshly
-password-authenticates the complete file/model before returning 96 temporary
-bytes. biometricUnlock([B[B)J validates that record/context and both complete
-file AEAD layers/model before creating a session. All secret JNI inputs are
-bounded and wiped, including rejected oversized arrays; native copies zeroize.
-This is a narrow opt-in capability, not general JSON key export.
-
-The fixed material/slot offsets, identifiers, 92-byte header AAD, exact size
-bounds, nonce/key generation and atomic/cancellable storage are specified in
-[the biometric format](BIOMETRIC_FORMAT.md). The 48-byte
-v1 salt/KDF/algorithm context remains stable during ordinary saves with fresh
-DEKs; password/key-context changes require fresh master and enrollment.
-Keystore creates a new AES256-GCM key for strong biometric authentication on
-API30+, timeout0 per operation, enrollment invalidation enabled. Actual AOSP
-KeyInfo factories on Android11/15 return0 when the per-use AUTH_TIMEOUT tag is
-absent; KeyInfo documentation describes-1. Validation accepts these two per-use
-representations and rejects positive timed windows; authentication-required,
-Strong-only and enrollment-invalidation checks remain mandatory.
-CryptoObject/doFinal is mandatory; phone PIN is not a fallback.
-Local slots are device-bound and excluded from portable backups and device transfer.
-No new cipher/KDF/dependency or fallback is introduced; real device behavior still
-needs [manual acceptance](BIOMETRIC_DEVICE_CHECKS.md). Source evidence and the
-pre-prompt policy correction: [bugfix report](BIOMETRIC_BUGFIX_VERIFICATION.md).
+Hybrid exchange and SLH-DSA remain unsupported. No new algorithm, combiner,
+dependency, crypto parameter or fallback was introduced for local v2.
+Independent review must cover framing, composition, dependencies, JNI and storage
+before real data; [verification](PQC_V2_VERIFICATION.md) separates host evidence
+from device execution.

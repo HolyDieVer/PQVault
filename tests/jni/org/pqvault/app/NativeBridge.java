@@ -12,6 +12,9 @@ public final class NativeBridge {
     public static native void upsert(long handle, String entryJson);
     public static native void remove(long handle, String entryId);
     public static native byte[] reveal(long handle, String entryId);
+    public static native byte[] generatePassword(int length, int types);
+    public static native String addCategory(long handle, String name);
+    public static native void upsertCategory(long handle, String categoryJson);
     public static native byte[] save(long handle);
     public static native void close(long handle);
     public static native byte[] share(long handle, byte[] recipientPublic, byte[] senderSeed, byte[] context);
