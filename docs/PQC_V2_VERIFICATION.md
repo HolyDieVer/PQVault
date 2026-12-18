@@ -160,7 +160,13 @@ SAF writes already started can finish after lock; epochs prevent stale admission
 and not-yet-started writes. Independent review of libraries/protocol composition,
 framing, JNI and storage is required before real data. No audit or FIPS validation.
 
-`git diff --check` passed. This isolated worktree has no CodeGraph index and was
-not indexed/synced. The controller must run `codegraph sync`/`codegraph status` in
-the existing indexed original checkout after integration; no index-up-to-date
-claim is made here. Historical release evidence was not altered.
+`git diff --check` passed. The isolated worktree was never indexed. After the
+final documentation re-review, the controller checked out `feature/local-pqc-v2`
+in `/root/projects/PQV`, preserving `main` and the managed worktree. Existing
+`codegraph sync` and `codegraph status` both passed:114 indexed files,2547 nodes,
+7598 edges, index up to date. Historical release evidence was not altered.
+
+The verified universal APK was copied without installation to
+`/sdcard/Download/PQVault-0.7.0-pqc-c1b75691.apk` and
+`/root/projects/PQV/.artifacts/PQVault-0.7.0-pqc-c1b75691.apk`;
+both copies match the SHA256 above. No merge or publication was performed.
