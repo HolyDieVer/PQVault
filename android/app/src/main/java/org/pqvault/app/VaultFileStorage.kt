@@ -5,6 +5,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -60,7 +62,7 @@ class VaultFileStorage(private val documents: DocumentIo, private val recovery: 
         try {
             check(continueOperation()) { "Operation invalidated" }
             documents.write(location.id, encrypted)
-            if (!MessageDigest.isEqual(digest(readDocument(location.id)), digest(encrypted))) {
+            if (!readDocument(location.id).contentEquals(encrypted)) {
                 throw IOException("Document write verification failed")
             }
             check(continueOperation()) { "Operation invalidated; encrypted recovery retained" }
@@ -120,15 +122,34 @@ class VaultFileStorage(private val documents: DocumentIo, private val recovery: 
     }
 
     private fun validate(bytes: ByteArray) {
-        if (bytes.size > MAX_FILE || bytes.size < MAGIC.size || !bytes.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) {
+        if (bytes.size !in MIN_FILE..MAX_FILE || MAGIC.indices.any { bytes[it] != MAGIC[it] }) {
             throw IOException("Not a PQVault file")
+        }
+        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        if (header.getShort(8).toInt() != 2 || header.getShort(10).toInt() != 1) {
+            throw IOException("Unsupported PQVault format")
+        }
+        val ciphertextBytes = header.getLong(28)
+        if (header.getInt(24) != ENVELOPE_BYTES || ciphertextBytes !in 16L..MAX_CIPHERTEXT.toLong() ||
+            BODY_OFFSET.toLong() + ciphertextBytes != bytes.size.toLong()) {
+            throw IOException("Invalid PQVault framing")
+        }
+        if (ENVELOPE_MAGIC.indices.any { bytes[HEADER_BYTES + it] != ENVELOPE_MAGIC[it] } ||
+            header.getShort(HEADER_BYTES + 8).toInt() != 1 || header.getShort(HEADER_BYTES + 10).toInt() != 1) {
+            throw IOException("Unsupported PQVault envelope")
         }
     }
 
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
 
     companion object {
-        private const val MAX_FILE = 16 * 1024 * 1024 + 144
+        private const val HEADER_BYTES = 68
+        private const val ENVELOPE_BYTES = 4565
+        private const val BODY_OFFSET = HEADER_BYTES + ENVELOPE_BYTES
+        private const val MAX_CIPHERTEXT = 16 * 1024 * 1024 + 16
+        private const val MIN_FILE = BODY_OFFSET + 16
+        private const val MAX_FILE = BODY_OFFSET + MAX_CIPHERTEXT
         private val MAGIC = byteArrayOf(80, 81, 86, 65, 85, 76, 84, 0)
+        private val ENVELOPE_MAGIC = "PQVTRN01".toByteArray(Charsets.US_ASCII)
     }
 }

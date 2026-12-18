@@ -34,7 +34,15 @@ class VaultFileStorageTest {
         }
     }
 
-    private fun sample(value: Int) = byteArrayOf(80, 81, 86, 65, 85, 76, 84, 0, value.toByte())
+    private fun sample(value: Int, size: Int = 4649) = ByteArray(size).apply {
+        "PQVAULT\u0000".toByteArray(Charsets.US_ASCII).copyInto(this)
+        this[8] = 2; this[10] = 1
+        java.nio.ByteBuffer.wrap(this).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putInt(24, 4565).putLong(28, (size - 4633).toLong())
+        "PQVTRN01".toByteArray(Charsets.US_ASCII).copyInto(this, 68)
+        this[76] = 1; this[78] = 1
+        this[lastIndex] = value.toByte()
+    }
     private fun location(file: File, writable: Boolean = true) = VaultLocation(file.path, file.name, writable)
 
     @Test fun creationAndEditsWriteOnlyTheSelectedFile() {
@@ -174,8 +182,63 @@ class VaultFileStorageTest {
         val file = temp.newFile("bad.pqv").apply { writeText("not a vault") }
         val storage = VaultFileStorage(DiskDocuments(), temp.newFolder("recovery"))
         assertThrows(Exception::class.java) { storage.open(location(file)) }
-        file.writeBytes(ByteArray(16 * 1024 * 1024 + 145).also { sample(1).copyInto(it) })
+        file.writeBytes(sample(1, 16_781_866))
         assertThrows(Exception::class.java) { storage.open(location(file)) }
+    }
+
+    @Test fun boundedIoAcceptsTheExactV2LimitAndRejectsTheNextByte() {
+        val file = temp.newFile("v2-limit.pqv").apply { writeBytes(sample(1, 16_781_865)) }
+        val storage = VaultFileStorage(DiskDocuments(), temp.newFolder("limit-recovery"))
+        assertEquals(16_781_865, storage.open(location(file)).size)
+        file.appendBytes(byteArrayOf(0))
+        assertThrows(IOException::class.java) { storage.open(location(file)) }
+    }
+
+    @Test fun productionStagingRejectsOldAndMalformedFramingBeforeWritingRecovery() {
+        val selected = temp.newFile("framing.pqv")
+        val recovery = temp.newFolder("framing-recovery")
+        val storage = VaultFileStorage(DiskDocuments(), recovery)
+        val malformed = listOf(
+            sample(1).apply { this[8] = 1 },
+            sample(1).apply { this[10] = 2 },
+            sample(1).apply { this[24] = 0 },
+            sample(1).apply { this[28] = 17 },
+            sample(1).apply { this[68] = 0 },
+            sample(1).apply { this[76] = 2 },
+            sample(1).apply { this[78] = 2 },
+            sample(1) + byteArrayOf(0),
+            sample(1).copyOf(4648),
+        )
+        for (bytes in malformed) {
+            assertThrows(Exception::class.java) { storage.create(location(selected), bytes) }
+            assertEquals(0L, selected.length())
+            assertTrue(recovery.listFiles()!!.isEmpty())
+        }
+        val packageBytes = ByteArray(320).apply { "PQKEYB01".toByteArray().copyInto(this) }
+        assertThrows(Exception::class.java) { storage.create(location(selected), packageBytes) }
+        assertTrue(recovery.listFiles()!!.isEmpty())
+    }
+
+    @Test fun encryptedRecoveryAndCopiedVaultNeverContainTheSeparateOwnerPackage() {
+        val password = "copy-package-separation-synthetic".toByteArray()
+        val handle = PqcTestVaultNative.create(password)
+        try {
+            val encrypted = NativeBridge.save(handle)
+            val packageBytes = PqcTestVaultNative.packageFor(PqcTestVaultNative.fingerprintsFor(encrypted))
+            val file = temp.newFile("separate-package.pqv").apply { writeBytes(encrypted) }
+            val recovery = temp.newFolder("separate-recovery")
+            val io = DiskDocuments()
+            val storage = VaultFileStorage(io, recovery)
+            storage.open(location(file)); io.failNextWrite = true
+            assertThrows(Exception::class.java) { storage.save(location(file), NativeBridge.save(handle)) }
+            val copy = temp.newFile("separate-copy.pqv")
+            storage.exportRecovery(location(file), location(copy))
+            for (bytes in recovery.listFiles()!!.map { it.readBytes() } + listOf(copy.readBytes())) {
+                assertFalse(bytes.toList().windowed(packageBytes.size).any { it == packageBytes.toList() })
+                assertFalse(bytes.toString(Charsets.ISO_8859_1).contains("PQKEYB01"))
+                assertEquals(2.toByte(), bytes[8])
+            }
+        } finally { password.fill(0); NativeBridge.close(handle) }
     }
 
     @Test fun recoverySurvivesRestartEvenWhenTheProviderCannotRollback() {
@@ -207,7 +270,7 @@ class VaultFileStorageTest {
     @Test fun aRealNativeEncryptedVaultRoundtripsThroughTheChosenDocument() {
         val selected = location(temp.newFile("native.pqv"))
         val storage = VaultFileStorage(DiskDocuments(), temp.newFolder("recovery"))
-        val handle = NativeBridge.create("document-test-only-master".toByteArray())
+        val handle = PqcTestVaultNative.create("document-test-only-master".toByteArray())
         var reopened = 0L
         try {
             storage.create(selected, NativeBridge.save(handle))
@@ -215,8 +278,8 @@ class VaultFileStorageTest {
             storage.save(selected, NativeBridge.save(handle))
             assertFalse(File(selected.id).readBytes().toString(Charsets.UTF_8).contains("test-only-entry"))
             val bytes = storage.open(selected)
-            assertThrows(IllegalStateException::class.java) { NativeBridge.unlock(bytes, "wrong".toByteArray()) }
-            reopened = NativeBridge.unlock(bytes, "document-test-only-master".toByteArray())
+            assertThrows(IllegalStateException::class.java) { PqcTestVaultNative.unlock(bytes, "wrong".toByteArray()) }
+            reopened = PqcTestVaultNative.unlock(bytes, "document-test-only-master".toByteArray())
             assertTrue(NativeBridge.snapshot(reopened).contains("File fixture"))
         } finally { NativeBridge.close(handle); if (reopened > 0) NativeBridge.close(reopened) }
     }

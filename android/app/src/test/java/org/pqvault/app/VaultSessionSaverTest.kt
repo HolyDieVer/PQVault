@@ -19,8 +19,8 @@ class VaultSessionSaverTest {
     }
 
     @Test fun nativeSaveReturningAfterLockCannotWriteTheSource() {
-        val lease = NativeSessionLease()
-        val handle = NativeBridge.create("saver-test-only".toByteArray())
+        val lease = NativeSessionLease(NativeBridge::pqcCloseKeys)
+        val handle = PqcTestVaultNative.create("saver-test-only".toByteArray())
         val epoch = lease.epoch()
         assertTrue(lease.register(handle, epoch))
         val baseline = NativeBridge.save(handle)
@@ -56,8 +56,8 @@ class VaultSessionSaverTest {
     }
 
     @Test fun graceRejectsOldSaveButAFreshEpochCanStillPersist() {
-        val lease = NativeSessionLease()
-        val handle = NativeBridge.create("grace-test-only".toByteArray())
+        val lease = NativeSessionLease(NativeBridge::pqcCloseKeys)
+        val handle = PqcTestVaultNative.create("grace-test-only".toByteArray())
         val epoch = lease.epoch()
         assertTrue(lease.register(handle, epoch))
         val saver = VaultSessionSaver(lease, VaultPersistenceNative {
@@ -75,13 +75,13 @@ class VaultSessionSaverTest {
             assertEquals(handle, lease.current())
             assertArrayEquals(baseline, source.readBytes())
             VaultSessionSaver(lease, jniVaultPersistenceNative).persist(handle, lease.epoch(), files, location)
-            val reopened = NativeBridge.unlock(source.readBytes(), "grace-test-only".toByteArray())
+            val reopened = PqcTestVaultNative.unlock(source.readBytes(), "grace-test-only".toByteArray())
             NativeBridge.close(reopened)
         } finally { NativeBridge.close(lease.lock()) }
     }
     @Test fun lockWhileProviderReadsBaselinePreventsTheWriteAndRetainsEncryptedRecovery() {
-        val lease = NativeSessionLease()
-        val handle = NativeBridge.create("provider-lock-test-only".toByteArray())
+        val lease = NativeSessionLease(NativeBridge::pqcCloseKeys)
+        val handle = PqcTestVaultNative.create("provider-lock-test-only".toByteArray())
         val epoch = lease.epoch()
         assertTrue(lease.register(handle, epoch))
         val baseline = NativeBridge.save(handle)
