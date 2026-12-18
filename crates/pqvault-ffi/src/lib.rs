@@ -1,5 +1,6 @@
 //! Bounded native sessions and the Android JNI boundary. Never log secrets.
 
+mod pqc_sessions;
 mod sharing;
 
 use std::{
@@ -13,11 +14,9 @@ use jni::{
     objects::{JByteArray, JObject, JString},
     sys::{jbyteArray, jint, jlong, jstring},
 };
+use pqc_sessions::{KEY_PACKAGE_BYTES, KeyStore};
 use pqvault_core::{Category, Entry, Vault};
-use pqvault_format::{
-    BIOMETRIC_MATERIAL_BYTES, KdfParams, MAX_FILE_BYTES, VaultKey, biometric_material,
-    open_biometric_session, open_session,
-};
+use pqvault_format::{MAX_PQC_FILE_BYTES, OwnerKeys, seal_pqc};
 use pqvault_pqc::{KemPrivateKey, KemPublicKey, MlDsaSigningKey, MlDsaVerifyingKey};
 use rand::{RngCore, rngs::OsRng};
 use serde::Serialize;
@@ -27,7 +26,6 @@ use zeroize::Zeroizing;
 const MAX_PASSWORD: usize = 1024;
 const MAX_JSON: usize = 1_048_576;
 const MAX_CATEGORY_JSON: usize = 4096;
-const MAX_FILE: usize = 32 * 1024 * 1024;
 const MAX_SESSIONS: usize = 8;
 
 #[derive(Debug, Error)]
@@ -46,12 +44,13 @@ pub enum Error {
 
 struct Session {
     vault: Vault,
-    key: VaultKey,
+    keys: OwnerKeys,
 }
 
 #[derive(Default)]
 pub struct SessionStore {
     sessions: HashMap<i64, Session>,
+    keys: KeyStore,
 }
 
 #[derive(Serialize)]
@@ -84,78 +83,52 @@ impl SessionStore {
         recipient: &KemPrivateKey,
         sender: &MlDsaVerifyingKey,
         context: &[u8; 32],
-        password: &[u8],
+        destination_key_handle: i64,
     ) -> Result<i64, Error> {
-        validate_password(password)?;
-        if self.sessions.len() >= MAX_SESSIONS {
-            return Err(Error::Limit);
-        }
-        let vault = sharing::import(bytes, recipient, sender, context)?;
-        let key = VaultKey::new(password, KdfParams::default()).map_err(|_| Error::Crypto)?;
-        self.insert(vault, key)
+        self.with_keys(destination_key_handle, |store, keys| {
+            store.receive_share_owner(bytes, recipient, sender, context, keys)
+        })
     }
-    fn insert(&mut self, vault: Vault, key: VaultKey) -> Result<i64, Error> {
+
+    fn receive_share_owner(
+        &mut self,
+        bytes: &[u8],
+        recipient: &KemPrivateKey,
+        sender: &MlDsaVerifyingKey,
+        context: &[u8; 32],
+        keys: OwnerKeys,
+    ) -> Result<i64, Error> {
+        self.check_session_capacity()?;
+        let vault = sharing::import(bytes, recipient, sender, context)?;
+        self.insert(vault, keys)
+    }
+
+    fn check_session_capacity(&self) -> Result<(), Error> {
         if self.sessions.len() >= MAX_SESSIONS {
             return Err(Error::Limit);
         }
+        Ok(())
+    }
+
+    fn new_handle(&self) -> Result<i64, Error> {
         for _ in 0..16 {
             let mut bytes = [0u8; 8];
             OsRng
                 .try_fill_bytes(&mut bytes)
                 .map_err(|_| Error::Internal)?;
             let handle = i64::from_le_bytes(bytes) & i64::MAX;
-            if handle > 0 && !self.sessions.contains_key(&handle) {
-                self.sessions.insert(handle, Session { vault, key });
+            if handle > 0 && !self.sessions.contains_key(&handle) && !self.keys.contains(handle) {
                 return Ok(handle);
             }
         }
         Err(Error::Internal)
     }
 
-    pub fn create(&mut self, password: &[u8]) -> Result<i64, Error> {
-        validate_password(password)?;
-        if self.sessions.len() >= MAX_SESSIONS {
-            return Err(Error::Limit);
-        }
-        let key = VaultKey::new(password, KdfParams::default()).map_err(|_| Error::Crypto)?;
-        self.insert(Vault::default(), key)
-    }
-
-    pub fn unlock(&mut self, bytes: &[u8], password: &[u8]) -> Result<i64, Error> {
-        validate_password(password)?;
-        if bytes.len() > MAX_FILE {
-            return Err(Error::Limit);
-        }
-        if self.sessions.len() >= MAX_SESSIONS {
-            return Err(Error::Limit);
-        }
-        let (vault, key) = open_session(bytes, password).map_err(|_| Error::Crypto)?;
-        self.insert(vault, key)
-    }
-
-    pub fn biometric_enroll(
-        &self,
-        handle: i64,
-        bytes: &[u8],
-        password: &[u8],
-    ) -> Result<Zeroizing<Vec<u8>>, Error> {
-        validate_password(password)?;
-        let session = self.session(handle)?;
-        if bytes.len() > MAX_FILE_BYTES {
-            return Err(Error::Limit);
-        }
-        biometric_material(bytes, password, &session.key).map_err(|_| Error::Crypto)
-    }
-
-    pub fn biometric_unlock(&mut self, bytes: &[u8], material: &[u8]) -> Result<i64, Error> {
-        if material.len() != BIOMETRIC_MATERIAL_BYTES {
-            return Err(Error::InvalidInput);
-        }
-        if bytes.len() > MAX_FILE_BYTES || self.sessions.len() >= MAX_SESSIONS {
-            return Err(Error::Limit);
-        }
-        let (vault, key) = open_biometric_session(bytes, material).map_err(|_| Error::Crypto)?;
-        self.insert(vault, key)
+    fn insert(&mut self, vault: Vault, keys: OwnerKeys) -> Result<i64, Error> {
+        self.check_session_capacity()?;
+        let handle = self.new_handle()?;
+        self.sessions.insert(handle, Session { vault, keys });
+        Ok(handle)
     }
 
     fn session(&self, handle: i64) -> Result<&Session, Error> {
@@ -253,7 +226,7 @@ impl SessionStore {
 
     pub fn save(&self, handle: i64) -> Result<Vec<u8>, Error> {
         let session = self.session(handle)?;
-        session.key.seal(&session.vault).map_err(|_| Error::Crypto)
+        seal_pqc(&session.vault, &session.keys).map_err(|_| Error::Crypto)
     }
 
     pub fn close(&mut self, handle: i64) -> Result<(), Error> {
@@ -279,7 +252,9 @@ fn with_store<T>(f: impl FnOnce(&mut SessionStore) -> Result<T, Error>) -> Resul
     match store.lock() {
         Ok(mut guard) => f(&mut guard),
         Err(poisoned) => {
-            poisoned.into_inner().sessions.clear();
+            let mut guard = poisoned.into_inner();
+            guard.sessions.clear();
+            guard.keys.clear();
             store.clear_poison();
             Err(Error::Internal)
         }
@@ -373,15 +348,66 @@ fn read_string(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_pqvault_app_NativeBridge_create(
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_pqcCreateKeys(
     mut env: JNIEnv<'_>,
     _object: JObject<'_>,
+    password: JByteArray<'_>,
+) -> jbyteArray {
+    boundary(&mut env, |env| {
+        let password = read_password(env, &password)?;
+        let package = with_store(|s| s.pqc_create_keys(&password))?;
+        Ok(env
+            .byte_array_from_slice(&package)
+            .map_err(|_| Error::Internal)?
+            .into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_pqcUnlockKeys(
+    mut env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    data: JByteArray<'_>,
     password: JByteArray<'_>,
 ) -> jlong {
     boundary(&mut env, |env| {
         let password = read_password(env, &password)?;
-        with_store(|s| s.create(&password))
+        let data = read_bytes(env, &data, KEY_PACKAGE_BYTES)?;
+        with_store(|s| s.pqc_unlock_keys(&data, &password))
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_pqcKeyFingerprints(
+    mut env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    key_handle: jlong,
+) -> jbyteArray {
+    boundary(&mut env, |env| {
+        let fingerprints = with_store(|s| s.pqc_key_fingerprints(key_handle))?;
+        Ok(env
+            .byte_array_from_slice(&fingerprints)
+            .map_err(|_| Error::Internal)?
+            .into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_pqcCloseKeys(
+    mut env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    key_handle: jlong,
+) {
+    boundary(&mut env, |_| with_store(|s| s.pqc_close_keys(key_handle)));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_pqvault_app_NativeBridge_create(
+    mut env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    key_handle: jlong,
+) -> jlong {
+    boundary(&mut env, |_| with_store(|s| s.create(key_handle)))
 }
 
 #[unsafe(no_mangle)]
@@ -389,50 +415,15 @@ pub extern "system" fn Java_org_pqvault_app_NativeBridge_unlock(
     mut env: JNIEnv<'_>,
     _object: JObject<'_>,
     data: JByteArray<'_>,
-    password: JByteArray<'_>,
+    key_handle: jlong,
 ) -> jlong {
     boundary(&mut env, |env| {
-        let password = read_password(env, &password)?;
-        let data = read_bytes(env, &data, MAX_FILE)?;
-        with_store(|s| s.unlock(&data, &password))
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_pqvault_app_NativeBridge_biometricEnroll(
-    mut env: JNIEnv<'_>,
-    _object: JObject<'_>,
-    handle: jlong,
-    data: JByteArray<'_>,
-    password: JByteArray<'_>,
-) -> jbyteArray {
-    boundary(&mut env, |env| {
-        let password = read_password(env, &password)?;
-        let data = read_bytes(env, &data, MAX_FILE_BYTES)?;
-        let material = with_store(|s| s.biometric_enroll(handle, &data, &password))?;
-        Ok(env
-            .byte_array_from_slice(&material)
-            .map_err(|_| Error::Internal)?
-            .into_raw())
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_pqvault_app_NativeBridge_biometricUnlock(
-    mut env: JNIEnv<'_>,
-    _object: JObject<'_>,
-    data: JByteArray<'_>,
-    material: JByteArray<'_>,
-) -> jlong {
-    boundary(&mut env, |env| {
-        let material = read_secret(
-            env,
-            &material,
-            BIOMETRIC_MATERIAL_BYTES,
-            BIOMETRIC_MATERIAL_BYTES,
-        )?;
-        let data = read_bytes(env, &data, MAX_FILE_BYTES)?;
-        with_store(|s| s.biometric_unlock(&data, &material))
+        with_store(|s| {
+            s.with_keys(key_handle, |s, keys| {
+                let data = read_bytes(env, &data, MAX_PQC_FILE_BYTES)?;
+                s.unlock_owner(&data, keys)
+            })
+        })
     })
 }
 
@@ -579,7 +570,7 @@ pub extern "system" fn Java_org_pqvault_app_NativeBridge_share(
     context: JByteArray<'_>,
 ) -> jbyteArray {
     boundary(&mut env, |env| {
-        let sender_seed = read_password(env, &sender_seed)?;
+        let sender_seed = read_secret(env, &sender_seed, 32, 32)?;
         let sender = MlDsaSigningKey::from_seed(&sender_seed).map_err(|_| Error::InvalidInput)?;
         let recipient = KemPublicKey::from_bytes(&read_bytes(env, &recipient_public, 1184)?)
             .map_err(|_| Error::InvalidInput)?;
@@ -602,19 +593,70 @@ pub extern "system" fn Java_org_pqvault_app_NativeBridge_receiveShare(
     recipient_seed: JByteArray<'_>,
     trusted_sender_public: JByteArray<'_>,
     context: JByteArray<'_>,
-    password: JByteArray<'_>,
+    destination_key_handle: jlong,
 ) -> jlong {
     boundary(&mut env, |env| {
-        let password = read_password(env, &password)?;
-        let recipient_seed = read_password(env, &recipient_seed)?;
-        let recipient =
-            KemPrivateKey::from_seed(&recipient_seed).map_err(|_| Error::InvalidInput)?;
-        let sender = MlDsaVerifyingKey::from_bytes(&read_bytes(env, &trusted_sender_public, 1952)?)
-            .map_err(|_| Error::InvalidInput)?;
-        let context: [u8; 32] = read_bytes(env, &context, 32)?
-            .try_into()
-            .map_err(|_| Error::InvalidInput)?;
-        let bytes = read_bytes(env, &data, MAX_FILE)?;
-        with_store(|s| s.receive_share(&bytes, &recipient, &sender, &context, &password))
+        // Wipe the caller's secret first, but defer its error until the owner
+        // is consumed. All public input validation then runs under that owner.
+        let recipient_seed = read_secret(env, &recipient_seed, 64, 64);
+        with_store(|s| {
+            s.with_keys(destination_key_handle, |s, keys| {
+                let recipient =
+                    KemPrivateKey::from_seed(&recipient_seed?).map_err(|_| Error::InvalidInput)?;
+                let sender =
+                    MlDsaVerifyingKey::from_bytes(&read_bytes(env, &trusted_sender_public, 1952)?)
+                        .map_err(|_| Error::InvalidInput)?;
+                let context: [u8; 32] = read_bytes(env, &context, 32)?
+                    .try_into()
+                    .map_err(|_| Error::InvalidInput)?;
+                let data = read_bytes(env, &data, MAX_PQC_FILE_BYTES)?;
+                s.receive_share_owner(&data, &recipient, &sender, &context, keys)
+            })
+        })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pqvault_format::KdfParams;
+
+    #[test]
+    fn a_poisoned_native_store_closes_key_and_vault_handles_before_recovery() {
+        let package = OwnerKeys::generate()
+            .unwrap()
+            .seal_package(
+                b"synthetic-poison-test",
+                KdfParams {
+                    memory_kib: 8192,
+                    iterations: 1,
+                    parallelism: 1,
+                },
+            )
+            .unwrap();
+        let (vault, key) = with_store(|store| {
+            let key = store.pqc_unlock_keys(&package, b"synthetic-poison-test")?;
+            let vault = store.create(key)?;
+            let key = store.pqc_unlock_keys(&package, b"synthetic-poison-test")?;
+            Ok((vault, key))
+        })
+        .unwrap();
+        assert!(
+            std::thread::spawn(|| with_store::<()>(|_| panic!("synthetic poison")))
+                .join()
+                .is_err()
+        );
+        assert!(matches!(with_store(|_| Ok(())), Err(Error::Internal)));
+        assert!(matches!(
+            with_store(|s| s.snapshot(vault)),
+            Err(Error::Locked)
+        ));
+        assert!(matches!(
+            with_store(|s| s.pqc_key_fingerprints(key)),
+            Err(Error::Locked)
+        ));
+        let replacement =
+            with_store(|s| s.pqc_unlock_keys(&package, b"synthetic-poison-test")).unwrap();
+        with_store(|s| s.pqc_close_keys(replacement)).unwrap();
+    }
 }

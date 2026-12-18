@@ -1,3 +1,6 @@
+mod common;
+
+use common::{PASSWORD, key, package};
 use pqvault_ffi::SessionStore;
 
 const ENTRY: &str = r#"{"id":"11111111-1111-4111-8111-111111111111","title":"Synthetic account","username":"test-user","password":"test-only-password","url":"https://example.invalid","notes":"fixture notes","category":null,"created_at":1,"modified_at":1}"#;
@@ -5,7 +8,8 @@ const ENTRY: &str = r#"{"id":"11111111-1111-4111-8111-111111111111","title":"Syn
 #[test]
 fn session_persists_crud_but_redacts_passwords() {
     let mut sessions = SessionStore::default();
-    let handle = sessions.create(b"test-only-master").unwrap();
+    let owner = key(&mut sessions);
+    let handle = sessions.create(owner).unwrap();
     sessions.upsert(handle, ENTRY).unwrap();
     let snapshot = sessions.snapshot(handle).unwrap();
     assert!(snapshot.contains("Synthetic account"));
@@ -25,8 +29,9 @@ fn session_persists_crud_but_redacts_passwords() {
             .reveal(handle, "11111111-1111-4111-8111-111111111111")
             .is_err()
     );
-    assert!(sessions.unlock(&bytes, b"wrong").is_err());
-    let reopened = sessions.unlock(&bytes, b"test-only-master").unwrap();
+    assert!(sessions.pqc_unlock_keys(package(), b"wrong").is_err());
+    let owner = key(&mut sessions);
+    let reopened = sessions.unlock(&bytes, owner).unwrap();
     assert_eq!(
         sessions
             .reveal(reopened, "11111111-1111-4111-8111-111111111111")
@@ -50,9 +55,10 @@ fn invalid_handles_and_invalid_inputs_fail_without_state_changes() {
     let mut sessions = SessionStore::default();
     assert!(sessions.snapshot(0).is_err());
     assert!(sessions.snapshot(-1).is_err());
-    assert!(sessions.create(b"").is_err());
-    assert!(sessions.create(&vec![42; 1025]).is_err());
-    let handle = sessions.create(b"test-only").unwrap();
+    assert!(sessions.create(0).is_err());
+    assert!(sessions.create(-1).is_err());
+    let owner = key(&mut sessions);
+    let handle = sessions.create(owner).unwrap();
     assert!(sessions.upsert(handle, "{invalid").is_err());
     assert!(sessions.upsert(handle, &"x".repeat(1_048_577)).is_err());
     assert_eq!(
@@ -68,9 +74,11 @@ fn invalid_handles_and_invalid_inputs_fail_without_state_changes() {
 #[test]
 fn locked_handle_cannot_access_new_session() {
     let mut sessions = SessionStore::default();
-    let old = sessions.create(b"test-only").unwrap();
+    let owner = key(&mut sessions);
+    let old = sessions.create(owner).unwrap();
     sessions.close(old).unwrap();
-    let current = sessions.create(b"different-test-only").unwrap();
+    let owner = key(&mut sessions);
+    let current = sessions.create(owner).unwrap();
     assert_ne!(old, current);
     assert!(sessions.snapshot(old).is_err());
     assert!(sessions.snapshot(current).is_ok());
@@ -81,7 +89,8 @@ fn group_edits_membership_and_icons_roundtrip_and_locked_handle_refuses_edits() 
     let group_id = "33333333-3333-4333-8333-333333333333";
     let entry_id = "11111111-1111-4111-8111-111111111111";
     let mut sessions = SessionStore::default();
-    let handle = sessions.create(b"test-only-master").unwrap();
+    let owner = key(&mut sessions);
+    let handle = sessions.create(owner).unwrap();
     let category = serde_json::json!({"id":group_id,"name":"Before","icon_id":"folder"});
     sessions
         .upsert_category(handle, &category.to_string())
@@ -107,7 +116,8 @@ fn group_edits_membership_and_icons_roundtrip_and_locked_handle_refuses_edits() 
     assert!(sessions.upsert_category(handle, &renamed).is_err());
     assert!(sessions.upsert(handle, &entry.to_string()).is_err());
     assert!(sessions.reveal(handle, entry_id).is_err());
-    let reopened = sessions.unlock(&file, b"test-only-master").unwrap();
+    let owner = key(&mut sessions);
+    let reopened = sessions.unlock(&file, owner).unwrap();
     let restored: serde_json::Value =
         serde_json::from_str(&sessions.snapshot(reopened).unwrap()).unwrap();
     assert_eq!(restored, snapshot);
@@ -128,7 +138,8 @@ fn group_edits_membership_and_icons_roundtrip_and_locked_handle_refuses_edits() 
 #[test]
 fn invalid_and_oversized_group_payloads_leave_the_vault_unchanged() {
     let mut sessions = SessionStore::default();
-    let handle = sessions.create(b"test-only").unwrap();
+    let owner = key(&mut sessions);
+    let handle = sessions.create(owner).unwrap();
     let id = sessions.add_category(handle, "Existing").unwrap();
     let snapshot = sessions.snapshot(handle).unwrap();
     for payload in [
@@ -151,56 +162,57 @@ fn invalid_and_oversized_group_payloads_leave_the_vault_unchanged() {
 }
 
 #[test]
-fn session_saves_preserve_the_authenticated_kdf_context_without_password_input() {
+fn session_saves_rotate_the_pqc_envelope_without_password_input() {
     use pqvault_core::Vault;
-    use pqvault_format::{KdfParams, inspect_header, open, seal};
-    let params = KdfParams {
-        memory_kib: 8192,
-        iterations: 2,
-        parallelism: 2,
-    };
-    let original = seal(&Vault::default(), b"test-only-master", params).unwrap();
-    let original_header = inspect_header(&original).unwrap();
+    use pqvault_format::{inspect_pqc_header, open_owner_keys, open_pqc, seal_pqc};
+    let owner = open_owner_keys(package(), PASSWORD).unwrap();
+    let original = seal_pqc(&Vault::default(), &owner).unwrap();
+    let original_header = inspect_pqc_header(&original).unwrap();
     let mut sessions = SessionStore::default();
-    let mut password = b"test-only-master".to_vec();
-    let handle = sessions.unlock(&original, &password).unwrap();
-    password.fill(0);
+    let key_handle = key(&mut sessions);
+    let handle = sessions.unlock(&original, key_handle).unwrap();
     sessions.upsert(handle, ENTRY).unwrap();
     let first = sessions.save(handle).unwrap();
-    let first_header = inspect_header(&first).unwrap();
-    assert_eq!(first_header.params, params);
-    assert_eq!(first_header.salt, original_header.salt);
-    assert_ne!(first_header.payload_bytes, original_header.payload_bytes);
+    let first_header = inspect_pqc_header(&first).unwrap();
+    assert_ne!(
+        first_header.ciphertext_bytes,
+        original_header.ciphertext_bytes
+    );
     assert_eq!(
-        open(&first, b"test-only-master").unwrap().entries[0].password,
+        open_pqc(&first, &owner).unwrap().entries[0].password,
         "test-only-password"
     );
     let second = sessions.save(handle).unwrap();
-    assert_ne!(&first[48..72], &second[48..72]);
-    assert_ne!(&first[80..128], &second[80..128]);
+    let second_header = inspect_pqc_header(&second).unwrap();
+    assert_ne!(first_header.nonce, second_header.nonce);
+    assert_ne!(first_header.generation_id, second_header.generation_id);
+    assert_ne!(&first[68..4633], &second[68..4633]);
     assert_eq!(
-        open(&first, b"test-only-master").unwrap(),
-        open(&second, b"test-only-master").unwrap()
+        open_pqc(&first, &owner).unwrap(),
+        open_pqc(&second, &owner).unwrap()
     );
-    assert!(open(&second, b"wrong").is_err());
-    assert_eq!(
-        open(&original, b"test-only-master").unwrap(),
-        Vault::default()
-    );
+    assert_eq!(open_pqc(&original, &owner).unwrap(), Vault::default());
 }
 
 #[test]
 fn invalid_backup_unlock_never_replaces_an_existing_session() {
     let mut sessions = SessionStore::default();
-    let current = sessions.create(b"current-test-only").unwrap();
+    let owner = key(&mut sessions);
+    let current = sessions.create(owner).unwrap();
     sessions.upsert(current, ENTRY).unwrap();
     let before = sessions.snapshot(current).unwrap();
     let backup = sessions.save(current).unwrap();
-    assert!(sessions.unlock(&backup, b"wrong-test-only").is_err());
+    assert!(
+        sessions
+            .pqc_unlock_keys(package(), b"wrong-test-only")
+            .is_err()
+    );
     let mut damaged = backup.clone();
     let last = damaged.len() - 1;
     damaged[last] ^= 1;
-    assert!(sessions.unlock(&damaged, b"current-test-only").is_err());
+    let owner = key(&mut sessions);
+    assert!(sessions.unlock(&damaged, owner).is_err());
+    assert!(sessions.pqc_key_fingerprints(owner).is_err());
     assert_eq!(sessions.snapshot(current).unwrap(), before);
     assert_eq!(
         sessions
@@ -210,9 +222,11 @@ fn invalid_backup_unlock_never_replaces_an_existing_session() {
         b"test-only-password"
     );
     let mut other_device = SessionStore::default();
-    let restored = other_device.unlock(&backup, b"current-test-only").unwrap();
+    let owner = key(&mut other_device);
+    let restored = other_device.unlock(&backup, owner).unwrap();
     assert_eq!(other_device.snapshot(restored).unwrap(), before);
     let new_save = other_device.save(restored).unwrap();
-    assert!(other_device.unlock(&new_save, b"current-test-only").is_ok());
+    let owner = key(&mut other_device);
+    assert!(other_device.unlock(&new_save, owner).is_ok());
     assert_eq!(sessions.snapshot(current).unwrap(), before);
 }
