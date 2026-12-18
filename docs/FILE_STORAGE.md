@@ -36,7 +36,12 @@ protected by Argon2id → KEK → random DEK → AES-256-GCM, defaults 64 MiB/3/
 bounded authenticated parameters. Staged bytes are read back, atomically moved,
 and final bytes verified against the freshly authenticated package/fingerprints
 and current epoch. Atomic move support is required; no unsafe rename fallback.
-Symlinks, nonregular/bounded-invalid files and overwrite/conflict failures reject.
+Candidate filenames are the hex encoding of exactly 64 fingerprint bytes under
+the fixed app-private directory. Reads require exactly 320 bytes, no trailing
+bytes and `PQKEYB01` magic; native authentication and expected fingerprint checks
+remain the trust boundary. Creation checks for an existing target before atomic
+publication and rejects mismatched staged/final read-back. Files use ordinary
+platform streams; no separate no-follow or file-type policy is imposed.
 
 The packet stays outside `.pqv`, save recovery, Android backup, preferences,
 Bundles, clipboard and logs. Kotlin receives encrypted packet/public fingerprints/
