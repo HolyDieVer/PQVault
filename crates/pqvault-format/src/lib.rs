@@ -1,5 +1,7 @@
 //! PQVault binary format v1. All header fields and wrapped keys are authenticated.
 
+mod owner_keys;
+
 use pqvault_core::Vault;
 use pqvault_crypto::{
     CryptoError, SecretKey, decrypt, derive_key, encrypt, random_bytes, validate_password,
@@ -8,6 +10,7 @@ use std::io::{self, Write};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+pub use owner_keys::{OwnerKeys, open_owner_keys};
 pub use pqvault_crypto::KdfParams;
 
 pub const MAGIC: &[u8; 8] = b"PQVAULT\0";
@@ -32,6 +35,8 @@ pub enum FormatError {
     InvalidModel,
     #[error(transparent)]
     Crypto(#[from] CryptoError),
+    #[error(transparent)]
+    Pqc(#[from] pqvault_pqc::Error),
 }
 
 #[derive(Clone, Debug)]
